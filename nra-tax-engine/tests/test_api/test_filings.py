@@ -109,6 +109,20 @@ def test_expired_filings_are_unreachable_then_purged(root):
     assert not (root / filing_id).exists()
 
 
+def test_the_log_of_a_filing_without_packets_expires_too(root):
+    old = time.time() - filings.retention_seconds() - 60
+    stopped, recent, foreign = (root / "audit" / name for name in ("a" * 32, "b" * 32, "keep-me"))
+    for folder in (stopped, recent, foreign):
+        folder.mkdir(parents=True)
+        (folder / "audit.jsonl").write_text("{}")
+    for folder in (stopped, foreign):
+        os.utime(folder, (old, old))
+
+    assert filings.purge_expired() == 1
+    assert not stopped.exists()
+    assert recent.exists() and foreign.exists()
+
+
 def test_a_crash_leaks_nothing_and_leaves_nothing(root):
     with patch(
         "src.api.main.TaxEngine.run_full_pipeline",

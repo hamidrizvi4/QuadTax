@@ -62,12 +62,18 @@ def delete(filing_id: str) -> bool:
     if not _ID_RE.match(filing_id):
         return False
     found = False
-    for base in filter(None, (root(), os.getenv(_AUDIT_DIR_ENV))):
-        path = Path(base) / filing_id
+    for base in _bases():
+        path = base / filing_id
         if path.is_dir():
             shutil.rmtree(path)
             found = True
     return found
+
+
+def _bases() -> list[Path]:
+    """Folders that hold one sub-folder per filing: packets, and audit logs if kept."""
+    audit = os.getenv(_AUDIT_DIR_ENV)
+    return [root(), Path(audit)] if audit else [root()]
 
 
 def _expired(path: Path) -> bool:
@@ -76,10 +82,14 @@ def _expired(path: Path) -> bool:
 
 def purge_expired() -> int:
     """Delete filings older than the retention window; returns how many."""
-    base = root()
-    if not base.is_dir():
-        return 0
-    expired = [p.name for p in base.iterdir() if _ID_RE.match(p.name) and _expired(p)]
+    # A filing that stopped before its packets were made only has an audit log.
+    expired = {
+        p.name
+        for base in _bases()
+        if base.is_dir()
+        for p in base.iterdir()
+        if _ID_RE.match(p.name) and _expired(p)
+    }
     for filing_id in expired:
         delete(filing_id)
     if expired:

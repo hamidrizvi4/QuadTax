@@ -6,8 +6,7 @@ clones the template N times and fills each clone from the corresponding
 row.
 
 Real AcroForm field layout (dumped from assets/templates/2025/f8833.pdf,
-Rev. December 2022, single-page form; verified against
-``_field_maps/f8833_p1.png``):
+Rev. December 2022, single-page form):
 
     f1_1                Name
     f1_2                U.S. taxpayer identifying number
