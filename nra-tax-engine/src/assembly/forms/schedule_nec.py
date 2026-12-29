@@ -1,11 +1,27 @@
 """Schedule NEC (1040-NR) — FDAP / Not Effectively Connected income.
 
-Lays out the per-rate columns (10%, 15%, 30%, "Other rate") that taxed
-NRA passive income flow into. For students this is usually empty or
-contains only scholarship FDAP at the reduced 14% withholding rate under
-§1441(b) — the vendored 2025 revision of this PDF has no dedicated 14%
-rate column, so that amount is written into the "Other rate" column
-instead (see line_12_scholarship_other_rate below).
+Lays out the per-rate columns the vendored TY2025 PDF actually has —
+confirmed by dumping the real widget annotations (walking each field's
+``/Parent`` chain for the fully-qualified AcroForm name) and cross-checking
+against the printed "Nature of Income" table via a position-sorted text
+extraction, then visually re-confirmed by rendering the page to an image:
+
+    (a) 10%   (b) 15%   (c) 30%   (d) Other (specify) — two independent
+    sub-columns, each with its own "___%" rate blank at the top of the
+    column (``Header[0].f1_3[0]`` / ``f1_4[0]``) that the preparer fills in
+    once and which then applies to every dollar entered in that sub-column
+    all the way down the table.
+
+Every line (1a-12) has 5 value boxes in that same left-to-right order
+(confirmed field x-coordinates: ~396/468/540/612/684pt). Lines 10c/11
+(gambling) grey out some of those boxes on the real PDF (verified via
+pixel sampling of the rendered page, not just the field list) — this
+module never writes to a shaded box.
+
+Students' scholarships are NOT reported here: for F/J/M/Q filers they are
+effectively connected income (IRC §871(c)) and go on 1040-NR line 8. The 14% on
+a 1042-S is only a withholding rate. What lands here is dividends, royalties and
+other passive income, all in the 30% column.
 
 Key names below match the line numbers actually printed on the vendored
 PDF (confirmed against assets/templates/2025/f1040nrn_fields.json's
@@ -15,52 +31,38 @@ different line numbers for several of these (dividends/interest/royalties/
 gambling/totals) that didn't match this year's actual form; if the IRS
 reflows the form in a future year, re-verify against the new PDF's own
 field-name hierarchy rather than trusting these numbers to still be right.
+
+Not supported (blank): the 10%/15%/treaty-rate columns, gambling (code 28 is
+listed under "Other"), and Part II capital gains.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.assembly.forms._common import full_name, money
+
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
 
 
-def _fmt_money(value) -> str:
-    if value in (None, ""):
-        return ""
-    try:
-        rounded = round(float(value))
-    except (TypeError, ValueError):
-        return ""
-    return "" if rounded == 0 else str(rounded)
-
-
 def compute_field_map(state: "ReturnStateObject") -> dict:
-    income = state.income
-    tax = state.tax
-    residency = state.residency
+    ident = state.identity
+    by_type = state.tax.net_fdap_by_type
+    other = by_type.get("other", 0.0)
+    fdap_tax = state.tax.fdap_tax_liability
 
-    # Pre-tax FDAP for column allocation. F/J/M/Q scholarship → "Other rate"
-    # column (this form has no dedicated 14% column); all other FDAP
-    # defaults to the 30% column unless a treaty rate applies.
-    fdap_total = float(income.fdap_taxable_total)
-    is_fjmq = residency.exempt_visa_type in {"F-1", "J-1", "M-1", "Q-1"}
-
-    col_other_rate = fdap_total if is_fjmq and fdap_total > 0 else 0.0
-    col_30 = fdap_total if not is_fjmq and fdap_total > 0 else 0.0
-
-    # Line 12 "Other (specify)" is the most-used line for student scholarship FDAP.
     return {
-        "line_1a_dividends_30": "",
-        "line_2c_interest_30": "",
-        "line_5_royalties_30": "",
-        "line_11_gambling_30": "",
-        "line_12_scholarship_other_rate": _fmt_money(col_other_rate),
-        "line_12_scholarship_30": _fmt_money(col_30 if not is_fjmq else 0.0),
-        "line_13_subtotal_other_rate": _fmt_money(col_other_rate),
-        "line_14_tax_10": "",
-        "line_14_tax_15": "",
-        "line_14_tax_30": _fmt_money(col_30),
-        "line_14_tax_other_rate": _fmt_money(col_other_rate),
-        "line_15_tax_total": _fmt_money(tax.fdap_tax_liability),
+        "header_name": full_name(ident),
+        "header_identifying_number": ident.primary_tin,
+        "line_1a_dividends_30": money(by_type.get("dividends", 0.0)),
+        "line_2c_interest_30": money(by_type.get("interest", 0.0)),
+        "line_5_royalties_30": money(by_type.get("royalties", 0.0)),
+        "line_12_other_specify": "Income reported on Form 1042-S" if other else "",
+        "line_12_other_30": money(other),
+        "line_13_subtotal_30": money(state.tax.net_fdap),
+        # Line 14 is the tax on line 13; the single 30% column makes it equal to
+        # line 15, which also goes on 1040-NR line 23a.
+        "line_14_tax_30": money(fdap_tax),
+        "line_15_tax_total": money(fdap_tax),
     }

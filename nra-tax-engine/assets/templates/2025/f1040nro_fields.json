@@ -1,30 +1,84 @@
 {
+  "header_name": "form1040-NR[0].Page1[0].f1_1[0]",
+  "header_identifying_number": "form1040-NR[0].Page1[0].f1_2[0]",
   "item_A_country_citizenship": "form1040-NR[0].Page1[0].f1_3[0]",
   "item_B_country_tax_residence": "form1040-NR[0].Page1[0].f1_4[0]",
-  "item_C_visa_type": "form1040-NR[0].Page1[0].f1_5[0]",
-  "item_D_immigration_status_change": "form1040-NR[0].Page1[0].c1_4[0]",
-  "item_G_days_current_year": "form1040-NR[0].Page1[0].f1_25[0]",
-  "item_G_days_year_minus_1": "form1040-NR[0].Page1[0].f1_24[0]",
-  "item_G_days_year_minus_2": "form1040-NR[0].Page1[0].f1_23[0]",
-  "item_H_filed_1040_prior_year": "form1040-NR[0].Page1[0].c1_6[0]",
-  "item_J_871d_election": "form1040-NR[0].Page1[0].c1_13[0]",
-  "item_E_prior_year_resident": "form1040-NR[0].Page1[0].c1_3[0]",
-  "item_F_first_year_in_visa": "form1040-NR[0].Page1[0].f1_6[0]",
+  "item_E_visa_type": "form1040-NR[0].Page1[0].f1_5[0]",
+  "item_H_days_year_minus_2": "form1040-NR[0].Page1[0].f1_23[0]",
+  "item_H_days_year_minus_1": "form1040-NR[0].Page1[0].f1_24[0]",
+  "item_H_days_current_year": "form1040-NR[0].Page1[0].f1_25[0]",
+  "item_I_filed_1040_prior_year_yes": "form1040-NR[0].Page1[0].c1_6[0]",
+  "item_I_filed_1040_prior_year_no": "form1040-NR[0].Page1[0].c1_6[1]",
+  "item_I_prior_return_year_and_form": "form1040-NR[0].Page1[0].f1_26[0]",
+  "item_L_total_exempt_amount": "form1040-NR[0].Page1[0].f1_39[0]",
+  "item_M1_871d_election_first_year": "form1040-NR[0].Page1[0].c1_13[0]",
   "item_L_treaty_rows": [
     {
       "country": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow1[0].f1_27[0]",
       "article": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow1[0].f1_28[0]",
-      "amount_this_year": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow1[0].f1_30[0]"
+      "amount_this_year": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow1[0].f1_30[0]",
+      "months_prior_years": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow1[0].f1_29[0]"
     },
     {
       "country": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow2[0].f1_31[0]",
       "article": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow2[0].f1_32[0]",
-      "amount_this_year": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow2[0].f1_34[0]"
+      "amount_this_year": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow2[0].f1_34[0]",
+      "months_prior_years": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow2[0].f1_33[0]"
     },
     {
       "country": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow3[0].f1_35[0]",
       "article": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow3[0].f1_36[0]",
-      "amount_this_year": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow3[0].f1_38[0]"
+      "amount_this_year": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow3[0].f1_38[0]",
+      "months_prior_years": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow3[0].f1_37[0]"
     }
-  ]
+  ],
+  "item_C_applied_green_card_yes": "form1040-NR[0].Page1[0].c1_1[0]",
+  "item_C_applied_green_card_no": "form1040-NR[0].Page1[0].c1_1[1]",
+  "item_D1_us_citizen_yes": "form1040-NR[0].Page1[0].c1_2[0]",
+  "item_D1_us_citizen_no": "form1040-NR[0].Page1[0].c1_2[1]",
+  "item_D2_green_card_yes": "form1040-NR[0].Page1[0].c1_3[0]",
+  "item_D2_green_card_no": "form1040-NR[0].Page1[0].c1_3[1]",
+  "item_F_changed_visa_yes": "form1040-NR[0].Page1[0].c1_4[0]",
+  "item_F_changed_visa_no": "form1040-NR[0].Page1[0].c1_4[1]",
+  "item_F_change_details": "form1040-NR[0].Page1[0].f1_6[0]",
+  "item_G_travel_rows": [
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow1[0].f1_7[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow1[0].f1_8[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow2[0].f1_9[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow2[0].f1_10[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow3[0].f1_11[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow3[0].f1_12[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow4[0].f1_13[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow4[0].f1_14[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow1[0].f1_15[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow1[0].f1_16[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow2[0].f1_17[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow2[0].f1_18[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow3[0].f1_19[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow3[0].f1_20[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow4[0].f1_21[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow4[0].f1_22[0]"
+    }
+  ],
+  "item_J_trust_no": "form1040-NR[0].Page1[0].c1_7[1]",
+  "item_K_compensation_250k_yes": "form1040-NR[0].Page1[0].c1_9[0]",
+  "item_K_compensation_250k_no": "form1040-NR[0].Page1[0].c1_9[1]",
+  "item_L2_taxed_abroad_yes": "form1040-NR[0].Page1[0].c1_11[0]",
+  "item_L2_taxed_abroad_no": "form1040-NR[0].Page1[0].c1_11[1]",
+  "item_L3_competent_authority_no": "form1040-NR[0].Page1[0].c1_12[1]"
 }

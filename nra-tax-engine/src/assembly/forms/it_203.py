@@ -6,66 +6,46 @@ correlated field/text dump of the actual template, not assumed from a
 generic 1040-style layout).
 
 Column semantics on the IT-203 income-reconciliation lines (1-31): the
-"Federal amount" column is the true all-source figure; the "New York
-State amount" column is the NY-source portion for a nonresident/part-year
-filer. This engine doesn't track income line-by-line (interest, dividends,
-etc. — it only sees wages and FDAP), so only the lines it has real data
-for are populated:
+"Federal amount" column is the figure that appears on the attached
+federal return; the "New York State amount" column is the NY-source
+portion for a nonresident/part-year filer (NY instructs nonresidents to
+fill in the NY column for lines that show NY-source income — see IT-203-I).
+Only the lines this engine's filers can have are filled:
 
-    Line 1  (Wages): federal = gross W-2 wages; NY = NY-source wages.
-    Line 16 (Other income): federal = FDAP/1042-S total; NY = NY-source
-             1042-S gross (only populated when nonzero).
-    Line 17 (subtotal): federal = 1+16; NY = 1+16 (NY columns).
-    Line 18 (Federal adjustments — treaty exemption): federal =
-             treaty_addback (NY does not honor federal treaties, so this
-             is subtracted federally then added back on line 22 for NY);
-             NY column = 0, since NY-source wages/FDAP were computed
-             pre-treaty already (nothing to subtract-then-add-back there).
-    Line 19 (Federal AGI) = line 17 - line 18, both columns.
-    Lines 20-21 (other NY additions): no data, left blank.
-    Line 22 (Other additions, Form IT-225 line 9): federal = treaty_addback
-             (the required NY treaty-income addback); NY = 0 (see line 18).
-    Line 23 (19+20+21+22): federal = ny_agi; NY = ny_source_income.
-    Lines 24-30 (NY subtractions): no data, left blank (all $0 lines).
-    Line 31 (NY AGI), Line 32, Line 45's two dollar sub-fields: filled
-             directly from ``state.ny.ny_agi`` / ``state.ny.ny_source_income``
-             (the authoritative, already-computed figures) rather than
-             re-derived from the chain above, though they match by
-             construction.
+    Line 1   Wages — equals 1040-NR line 1a (treaty-exempt pay already excluded).
+    Line 16  Other income — taxable scholarship, equals 1040-NR line 8. Passive
+             (Schedule NEC) income is not in federal AGI, so it is not here.
+    Line 19  Federal AGI — equals 1040-NR line 11a.
+    Line 22  Blank: NY has no modification adding treaty-exempt income back.
+    Lines 38-46  tax on the full-year base, minus the household credit (39),
+             times the income percentage (45), rounded to 4 decimals.
 
-Lines 38/40/42/44 (state tax after nonrefundable credits) are all set to
-the same ``ny_tax_resident_basis`` value since this engine computes no NY
-credits (household credit, dependent care credit, EITC) — the "subtract
-credit" lines are pass-throughs when the credit amount is $0.
+A nonresident prints ``NR`` for county and school district and gives the
+permanent home outside New York (IT-203-I).
 
-NYC tax (line 51) and Yonkers tax (line 54) only ever come from the
-resident/part-year-resident code paths in ``ny_tax_math.NYTaxCalculator``
-(nonresident-Yonkers-earnings tax is computed by that module but never
-wired with real data by ``l9_ny.py``, so it's always $0 today — a
-pre-existing gap, not something this PDF-mapping pass fixes).
-
-Fields with no backing intake data (foreign financial account disclosure,
-Yonkers-living-quarters months, part-year NYS move date/residency detail,
-NY county of residence, dependents chart, third-party designee, paid
-preparer section) are deliberately left unmapped rather than guessed.
+Fields with no backing intake data (Yonkers-living-quarters months, part-year
+NYS move date/residency detail, dependents chart, third-party designee, paid
+preparer section, MCTMT net-earnings base and tax (lines 52b-52f), spouse's
+occupation/date-of-birth, "other penalties and interest" (line 72),
+foreign-account-for-refund/EFW checkbox) are deliberately left unmapped
+rather than guessed. Signature/date fields (taxpayer's own signing date)
+are also deliberately left blank even though a "today's date" value could
+be computed — the signature date must reflect when the filer actually
+signs, which is unknowable at PDF-assembly time, and
+``FormPopulator._inject_pdf_data`` flattens (locks) every field on write,
+so a wrong pre-filled date could never be corrected by the filer.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.assembly.forms._common import full_name, yes_no
+from src.assembly.forms._common import money as _fmt_money
+from src.database.countries import country_name
+
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
-
-
-def _fmt_money(value) -> str:
-    if value in (None, ""):
-        return ""
-    try:
-        rounded = round(float(value))
-    except (TypeError, ValueError):
-        return ""
-    return "" if rounded == 0 else str(rounded)
 
 
 def _fmt_money_always(value) -> str:
@@ -88,25 +68,61 @@ def _fmt_mmddyyyy(iso_date) -> str:
         return ""
 
 
+def _split_phone(phone) -> tuple[str, str]:
+    """Split a free-text daytime phone number into (area code, remainder).
+
+    IT-203's signature block (unlike the federal 1040-NR's single phone
+    field) has two separate boxes: a 3-digit area-code box and a
+    remaining-digits box. ``Identity.daytime_phone`` is free text with no
+    guaranteed format, so this only splits when it unambiguously parses as
+    a 10-digit US number; anything else (missing, international, malformed)
+    is left as two blanks rather than guessing where the area code ends.
+    """
+    digits = "".join(ch for ch in str(phone or "") if ch.isdigit())
+    if len(digits) == 10:
+        return digits[:3], digits[3:]
+    return "", ""
+
+
 def compute_field_map(state: "ReturnStateObject") -> dict:
     ident = state.identity
     ny = state.ny
     extras = state.extras
     tax = state.tax
     sch_a = state.sch_a or {}
+    # NY itemized deductions exclude state and local income taxes (Form
+    # IT-203-D); l9 already chose the larger deduction.
+    itemized = ny.ny_deduction_type == "itemized"
+    deduction = float(ny.ny_standard_deduction)
 
-    treaty_addback = float(ny.ny_treaty_addback)
-    fdap_total = float(state.income.fdap_taxable_total)
-    itemized = float(sch_a.get("total", 0.0)) > 0
+    wages, scholarship = tax.line_1a_compensation, tax.line_8_scholarship
+    is_nonresident = ny.residency_status == "nonresident"
+    # Domicile: the filer's home country unless they moved to NY for good.
+    has_foreign_home = is_nonresident and bool(ident.foreign_address_line1)
+    foreign_account_yes, foreign_account_no = yes_no(
+        state.declarations.foreign_financial_account
+    )
+
+    yonkers_home = ny.abode_months_in_year > 0 and ident.us_city.strip().lower() == "yonkers"
+    yonkers_job = "yonkers" in state.income.employer_address.lower()
+
+    refund_due = max(0.0, -float(ny.ny_refund_or_owed))
+    amount_owed = max(0.0, float(ny.ny_refund_or_owed))
 
     # NB: the MFS export state contains a mis-encoded apostrophe baked into
-    # the real vendored PDF's AcroForm ("spouse恠s"); this must match
-    # byte-for-byte or pypdf's checkbox pass-through in _format_for_acro
-    # won't match any of the field's real export states. Use the escape
-    # (not a literal character) so this doesn't silently rot on re-save.
+    # the real vendored PDF's AcroForm (the byte sequence for "'s" was
+    # mangled into a single CJK codepoint, U+6060, during the vendor's PDF
+    # authoring — verified byte-for-byte against the real widget's /AP/N
+    # export state, which reads literally "...enter spouse恠 social
+    # security number above)" with NO separate "s" after the mangled
+    # character). This must match byte-for-byte or pypdf's checkbox
+    # pass-through in _format_for_acro won't match any of the field's real
+    # export states and the MFS box will silently render unchecked. Use the
+    # escape (not a literal character) so this doesn't silently rot on
+    # re-save/re-encode.
     filing_status_state = {
         "single": "/1 Single",
-        "mfs": "/3 Married Filing Seperate Return (enter spouse恠s social security number above)",
+        "mfs": "/3 Married Filing Seperate Return (enter spouse恠 social security number above)",
         "qss": "/Qualifying widow(er) with dependent child",
     }.get(ident.filing_status, "/1 Single")
 
@@ -121,52 +137,72 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         "city_1": ident.us_city,
         "state_1": ident.us_state,
         "zip_1": ident.us_zip,
-        # Permanent home address section duplicates the mailing address —
-        # this engine's population's US address (dorm/apartment) generally
-        # *is* their home while filing; see module docstring.
-        "permanent_home_address": ident.us_address_line1,
-        "apartment_number_2": ident.us_address_line2,
-        "city_2": ident.us_city,
-        "state_2": ident.us_state,
-        "zip_2": ident.us_zip,
+        "county_of_residence": "NR" if is_nonresident else "",
+        "school_district_name": "NR" if is_nonresident else "",
+        "permanent_home_address": (
+            ident.foreign_address_line1 if has_foreign_home else ident.us_address_line1
+        ),
+        "apartment_number_2": (
+            ident.foreign_address_line2 if has_foreign_home else ident.us_address_line2
+        ),
+        "city_2": ident.foreign_city if has_foreign_home else ident.us_city,
+        "state_2": "" if has_foreign_home else ident.us_state,
+        "zip_2": ident.foreign_postal_code if has_foreign_home else ident.us_zip,
+        "country_2": country_name(ident.foreign_country) if has_foreign_home else "",
         "filing_status": filing_status_state,
-        # Item B — itemized on federal return? (mirrors the IT-203-D
-        # attach condition: itemized only when federal Sch A total > 0)
-        "item_b_itemized": "/yes" if itemized else "/no",
+        # Item B — did you itemize on the FEDERAL return?
+        "item_b_itemized": "/yes" if float(sch_a.get("total", 0.0)) > 0 else "/no",
+        "item_d1_foreign_account": (
+            "/yes" if foreign_account_yes else "/no" if foreign_account_no else ""
+        ),
+        "name_on_page_3": full_name(ident),
         # Item C — can be claimed as a dependent on another's federal return
         "item_c_dependent": "/yes" if extras.can_be_claimed_as_dependent else "/no",
-        # Item H — maintained living quarters in NYS during 2025
+        # Item H — maintained living quarters in NYS during 2025. NB: the
+        # real AcroForm field is internally named "In NYC" (a vendor
+        # misnomer baked into the PDF) but the printed label right next to
+        # it reads "Did you or your spouse maintain living quarters in NYS
+        # in 2025?" — verified via position-correlated text extraction, not
+        # the field's own (misleading) name.
+        # Item D2 (1)/(4) — a home, or else a job, in Yonkers.
+        "item_d2_yonkers_home": "/yes" if yonkers_home else "/no",
+        "item_d2_yonkers_work": "" if yonkers_home else "/yes" if yonkers_job else "/no",
         "item_h_living_quarters": "/yes" if ny.abode_months_in_year > 0 else "/no",
         "signature_occupation": ident.occupation,
-        # Income reconciliation (Federal / NY columns) — see docstring.
-        "line_1_federal": _fmt_money(state.income.total_w2_wages),
+        # Signature-block contact info (page 4). IT-203 splits the phone
+        # number into a separate area-code box, unlike the federal 1040-NR's
+        # single field — see _split_phone.
+        "signature_phone_area_code": _split_phone(ident.daytime_phone)[0],
+        "signature_phone_number": _split_phone(ident.daytime_phone)[1],
+        "signature_email": ident.email,
+        # Income (federal column / NY column) — see module docstring.
+        "line_1_federal": _fmt_money(wages),
         "line_1_ny": _fmt_money(ny.ny_source_wages),
-        "line_17_federal": _fmt_money(state.income.total_w2_wages + fdap_total),
-        "line_17_ny": _fmt_money(ny.ny_source_wages + ny.ny_source_1042s_gross),
-        "line_19_federal": _fmt_money(ny.ny_agi - treaty_addback),
-        "line_19_ny": _fmt_money(ny.ny_source_wages + ny.ny_source_1042s_gross),
-        "line_22_federal": _fmt_money(treaty_addback),
+        "line_16_identify": "Scholarship/fellowship (1042-S)" if scholarship else "",
+        "line_16_federal": _fmt_money(scholarship),
+        "line_16_ny": _fmt_money(ny.ny_source_1042s_gross),
+        "line_17_federal": _fmt_money(ny.ny_agi),
+        "line_17_ny": _fmt_money(ny.ny_source_income),
+        "line_19_federal": _fmt_money(ny.ny_agi),
+        "line_19_ny": _fmt_money(ny.ny_source_income),
         "line_23_federal": _fmt_money(ny.ny_agi),
         "line_23_ny": _fmt_money(ny.ny_source_income),
         "line_31_federal": _fmt_money(ny.ny_agi),
         "line_31_ny": _fmt_money(ny.ny_source_income),
         "line_32_federal": _fmt_money(ny.ny_agi),
-        # Line 33 — standard or itemized deduction
         "deduction_type": "/Itemized" if itemized else "/Standard",
-        "line_33_dollars": _fmt_money(
-            sch_a.get("total", 0.0) if itemized else ny.ny_standard_deduction
-        ),
-        "line_34_dollars": _fmt_money(
-            max(0.0, ny.ny_agi - (sch_a.get("total", 0.0) if itemized else ny.ny_standard_deduction))
-        ),
+        "line_33_dollars": _fmt_money(deduction),
+        "line_34_dollars": _fmt_money(max(0.0, ny.ny_agi - deduction)),
         # Line 35 — dependent exemptions ($1,000 each): no dependents tracked.
         "line_36_dollars": _fmt_money(ny.ny_taxable_income),
         "line_37_dollars": _fmt_money(ny.ny_taxable_income),
         "line_38_dollars": _fmt_money(ny.ny_tax_resident_basis),
-        "line_40_dollars": _fmt_money(ny.ny_tax_resident_basis),
-        "line_42_dollars": _fmt_money(ny.ny_tax_resident_basis),
-        "line_44_dollars": _fmt_money(ny.ny_tax_resident_basis),
+        "line_39_dollars": _fmt_money(ny.ny_household_credit),
+        "line_40_dollars": _fmt_money(ny.ny_base_tax),
+        "line_42_dollars": _fmt_money(ny.ny_base_tax),
+        "line_44_dollars": _fmt_money(ny.ny_base_tax),
         "line_45_percent": f"{float(ny.ny_income_percentage):.4f}",
+        "line_45_dollars": f"{float(ny.ny_income_percentage):.4f}",
         "line_45_nys_dollars": _fmt_money(ny.ny_source_income),
         "line_45_federal_dollars": _fmt_money(ny.ny_agi),
         "line_46_dollars": _fmt_money(ny.ny_tax_apportioned),
@@ -183,50 +219,49 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         "line_62_dollars": _fmt_money(ny.ny_withholding),
         "line_63_dollars": _fmt_money(ny.nyc_withholding),
         "line_66_dollars": _fmt_money(ny.ny_withholding + ny.nyc_withholding),
-        "line_67_dollars": _fmt_money(max(0.0, -ny.ny_refund_or_owed)),
-        "line_68_dollars": _fmt_money(max(0.0, -ny.ny_refund_or_owed)),
-        "line_70_dollars": _fmt_money(max(0.0, ny.ny_refund_or_owed)),
+        "line_67_dollars": _fmt_money(refund_due),
+        "line_68_dollars": _fmt_money(refund_due),
+        # Line 68a (amount of line 68 deposited into a NYS 529 account) is
+        # unmodeled/always $0 — no 529-deposit intake exists — so line 68b
+        # ("Total refund after NYS 529 account deposit", i.e. 68 - 68a)
+        # algebraically collapses to line 68 unchanged. This is a real,
+        # derived value (not a fabrication): previously omitted entirely,
+        # leaving the final refund total blank on the printed form even
+        # though line 68 right above it was filled.
+        "line_68b_dollars": _fmt_money(refund_due),
+        "line_70_dollars": _fmt_money(amount_owed),
         "_residency_reason": ny.residency_reason,
-        "_note": (
-            "Not populated (no supporting intake data): NY county of "
-            "residence; foreign financial account disclosure (Item D1); "
-            "Yonkers living-quarters months (Item D2); NYC months lived "
-            "(Item E); special condition codes (Item F); part-year NYS "
-            "move date and residency detail (Items G/1-3); dependents "
-            "chart; third-party designee; paid preparer section. Sales/"
-            "use tax (line 56) defaulted to $0 — verify with filer. "
-            "Yonkers nonresident-earnings tax (line 53) is always $0 in "
-            "this engine's current wiring even when applicable — see "
-            "src/functions/ny_tax_math.py's yonkers_nonresident_earnings "
-            "parameter, which l9_ny.py never populates."
-        ),
     }
 
-    # Refund method — only mark a choice when direct deposit was actually
-    # requested; otherwise leave both radio states off (implies paper
-    # check, the safe default absent bank details).
-    if tax.direct_deposit and max(0.0, -ny.ny_refund_or_owed) > 0:
-        field_map["refund_method"] = "/direct deposit"
-        field_map["account_type"] = (
-            "/Personal savings" if tax.account_type == "savings" else "/Personal checking"
-        )
-        field_map["routing_number"] = tax.routing_number
-        field_map["account_number"] = tax.account_number
+    # Refund method — mark a choice whenever a refund is actually due; leave
+    # both radio states off when there's no refund (a balance-due filer
+    # picks a payment method via lines 70/73/74 instead, which this engine
+    # also doesn't model — see _note).
+    if refund_due > 0:
+        if tax.direct_deposit:
+            field_map["refund_method"] = "/direct deposit"
+            field_map["account_type"] = (
+                "/Personal savings" if tax.account_type == "savings" else "/Personal checking"
+            )
+            field_map["routing_number"] = tax.routing_number
+            field_map["account_number"] = tax.account_number
+        else:
+            # The real export state for "paper check" is confusingly named
+            # "/debit card" in the vendored PDF's own AcroForm (verified via
+            # the raw widget /AP/N dump — there is no "debit card" text
+            # printed anywhere on the form itself; this is a vendor
+            # artifact, not a typo introduced here). Explicitly marking it
+            # — rather than leaving both refund-method boxes blank, as a
+            # prior version of this module did — avoids an ambiguous
+            # printed return whenever a refund is due but no bank details
+            # were captured.
+            field_map["refund_method"] = "/debit card"
 
     # Spouse fields — IT-203 (unlike the federal 1040-NR) has real spouse
     # identification lines; wire them for MFS/QSS filers who provided them.
-    if ident.filing_status in ("mfs", "qss") and ident.spouse_ssn_or_itin:
+    if ident.filing_status == "mfs":
         field_map["spouse_first_name"] = ident.spouse_first_name
         field_map["spouse_last_name"] = ident.spouse_last_name
         field_map["spouse_ssn"] = ident.spouse_ssn_or_itin
-
-    if fdap_total > 0:
-        field_map["line_16_identify"] = "Scholarship/fellowship income (Form 1042-S)"
-        field_map["line_16_federal"] = _fmt_money(fdap_total)
-        field_map["line_16_ny"] = _fmt_money(ny.ny_source_1042s_gross)
-
-    if treaty_addback > 0:
-        field_map["line_18_identify"] = "Income tax treaty exemption (Form 8833)"
-        field_map["line_18_federal"] = _fmt_money(treaty_addback)
 
     return field_map

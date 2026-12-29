@@ -1,6 +1,5 @@
 """Tests for the SPT Calculator — Substantial Presence Test math."""
 
-import pytest
 
 from src.functions.spt_calculator import SubstantialPresenceCalculator
 

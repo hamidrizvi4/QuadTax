@@ -12,7 +12,6 @@ so the suite finishes in well under a minute.
 
 from __future__ import annotations
 
-from decimal import Decimal
 
 import pytest
 from hypothesis import given, settings, strategies as st

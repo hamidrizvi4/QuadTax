@@ -18,16 +18,16 @@ def test_security_headers_present():
 
 
 def test_cors_restricts_methods():
-    """Preflight should only advertise GET/POST, not arbitrary methods."""
+    """Preflight should only advertise the methods the API uses."""
     r = client.options(
         "/api/v1/submit",
         headers={
             "Origin": "http://localhost:3000",
-            "Access-Control-Request-Method": "DELETE",
+            "Access-Control-Request-Method": "PUT",
         },
     )
     allow = r.headers.get("Access-Control-Allow-Methods", "")
-    assert "DELETE" not in allow
+    assert "PUT" not in allow
     assert "GET" in allow
     assert "POST" in allow
 

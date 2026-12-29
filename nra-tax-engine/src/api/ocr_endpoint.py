@@ -1,59 +1,49 @@
-"""POST /api/v1/ocr — extract structured fields from uploaded tax documents."""
+"""Document endpoints: read one upload, then turn all of them into a draft."""
+
 from __future__ import annotations
 
-import logging
-import uuid
-from typing import List, Optional
+from typing import List
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from pydantic import BaseModel, Field
 
 from src.api.auth import require_api_key
-from src.intake.document_extractor import DocumentExtractor, OcrResult
+from src.api.rate_limit import OCR_RATE_LIMIT, limiter
+from src.intake.document_extractor import DocumentExtractor, OcrResult, merge_results
+from src.intake.prefill import Draft, build_draft
 
-logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(tags=["documents"], dependencies=[Depends(require_api_key)])
 
-
-def _handle_ocr_error(exc: Exception, correlation: str) -> None:
-    """Log the OCR failure server-side; surface only an opaque reference id."""
-    logger.exception("OCR extraction failed [%s]: %s", correlation, exc)
-    raise HTTPException(
-        status_code=500,
-        detail=f"Internal extraction error. Reference: {correlation}",
-    ) from exc
+MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
 
-@router.post(
-    "/api/v1/ocr",
-    response_model=OcrResult,
-    tags=["ocr"],
-    dependencies=[Depends(require_api_key)],
-)
-async def extract_documents(
-    tax_year: int = Form(default=2025),
-    i94_file: Optional[UploadFile] = File(default=None),
-    w2_files: List[UploadFile] = File(default=[]),
-    form_1042s_files: List[UploadFile] = File(default=[]),
-    form_1099_files: List[UploadFile] = File(default=[]),
+@router.post("/api/v1/ocr", response_model=OcrResult)
+@limiter.limit(OCR_RATE_LIMIT)
+def read_document(
+    request: Request,
+    file: UploadFile = File(description="PDF, JPEG, PNG or WebP. Its type is detected."),
+    tax_year: int = Form(default=2025, ge=2024, le=2100),
 ) -> OcrResult:
-    """Extract structured fields from uploaded tax documents using OCR + LLM."""
-    extractor = DocumentExtractor()
-    correlation = uuid.uuid4().hex[:12]
-    try:
-        i94_bytes = await i94_file.read() if i94_file else None
-        i94_name = i94_file.filename or "i94.pdf" if i94_file else "i94.pdf"
+    """Read one document. The client sends files in parallel, one request each.
 
-        w2_data = [(await f.read(), f.filename or f"w2_{i}.pdf") for i, f in enumerate(w2_files)]
-        f1042s_data = [(await f.read(), f.filename or f"1042s_{i}.pdf") for i, f in enumerate(form_1042s_files)]
-        f1099_data = [(await f.read(), f.filename or f"1099_{i}.pdf") for i, f in enumerate(form_1099_files)]
+    A plain ``def`` on purpose: FastAPI runs it in a worker thread, so a slow model
+    call never blocks the event loop for other users. The upload is processed in
+    memory and never written to disk.
+    """
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Files can be up to 15 MB.")
+    if not data:
+        raise HTTPException(status_code=422, detail="This file is empty.")
+    return DocumentExtractor().read_file(data, file.filename or "document", tax_year)
 
-        return extractor.extract_all(
-            i94_bytes=i94_bytes,
-            i94_filename=i94_name,
-            w2_files=w2_data,
-            form_1042s_files=f1042s_data,
-            form_1099_files=f1099_data,
-            tax_year=tax_year,
-        )
-    except Exception as exc:
-        _handle_ocr_error(exc, correlation)
+
+class DraftRequest(BaseModel):
+    documents: List[OcrResult] = Field(max_length=40, description="One result per upload.")
+    tax_year: int = Field(default=2025, ge=2024, le=2100)
+
+
+@router.post("/api/v1/draft", response_model=Draft)
+def draft(payload: DraftRequest) -> Draft:
+    """Merge the documents, prefill the intake and list what is still missing."""
+    return build_draft(merge_results(payload.documents, payload.tax_year), payload.tax_year)

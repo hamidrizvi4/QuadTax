@@ -22,14 +22,16 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections import defaultdict
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List
 
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import NameObject, NumberObject
 
+from src.assembly.form_list import forms_to_file
 from src.assembly.forms import FORM_REGISTRY
+from src.assembly.text_fit import FieldText, text_boxes
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
@@ -60,13 +62,14 @@ _IRS_TEMPLATE_STEMS = {
 }
 
 
+# IRS files bundle the instructions behind the form. Only the pages listed here are
+# the form itself; the rest would just be printed and mailed for nothing.
+_FORM_PAGES = {"f8843": 2, "f8833": 1}
+
+
 def _template_stem(form_name: str) -> str:
     """Resolve a registry form name to its vendored IRS PDF filename stem."""
     return _IRS_TEMPLATE_STEMS.get(form_name, form_name)
-
-
-# Forms always attached to a 1040-NR regardless of treaty / FICA paths.
-_ALWAYS_REQUIRED = ["1040-NR", "Schedule-OI", "8843"]
 
 
 class FormPopulator:
@@ -101,26 +104,7 @@ class FormPopulator:
         out_path = Path(output_dir).absolute() if output_dir else self.outputs_dir
         out_path.mkdir(parents=True, exist_ok=True)
 
-        # Always include the federal core forms; deduplicate while preserving order.
-        required = list(_ALWAYS_REQUIRED)
-        for form in current_state.forms_required:
-            if form not in required:
-                required.append(form)
-        # Add Schedule-A if itemized total > 0.
-        if float((current_state.sch_a or {}).get("total", 0.0)) > 0 and "Schedule-A" not in required:
-            required.append("Schedule-A")
-        # Add IT-203-D if itemized total > 0 and a NY return is being filed
-        # (mirrors the federal Schedule-A trigger — v1 has no separate NY
-        # itemized intake, so "itemized at all" is the only signal available).
-        if (
-            float((current_state.sch_a or {}).get("total", 0.0)) > 0
-            and "IT-203" in required
-            and "IT-203-D" not in required
-        ):
-            required.append("IT-203-D")
-        # Add Schedule-NEC if any FDAP income.
-        if float(current_state.income.fdap_taxable_total) > 0 and "Schedule-NEC" not in required:
-            required.append("Schedule-NEC")
+        required = forms_to_file(current_state)
 
         generated: List[str] = []
         for form_name in required:
@@ -194,11 +178,10 @@ class FormPopulator:
 
     @staticmethod
     def _safe_stem(state: "ReturnStateObject", form_name: str) -> str:
+        """Filename prefix. The name is user input: only word characters survive,
+        so it can never add a path separator."""
         ident = state.identity
-        name = f"{ident.first_name}_{ident.last_name}".strip("_")
-        if not name:
-            name = "filer"
-        return name.replace(" ", "_")
+        return re.sub(r"[^\w-]+", "_", f"{ident.first_name}_{ident.last_name}").strip("_") or "filer"
 
     def _load_remap(self, stem: str) -> Dict[str, str]:
         """Load the human-key -> AcroForm-field-name remap for a form stem.
@@ -244,10 +227,13 @@ class FormPopulator:
         # (manual add_page drops it, which makes update_page_form_field_values
         # raise "No /AcroForm dictionary in PDF of PdfWriter Object").
         writer.clone_document_from_reader(reader)
+        for index in range(len(writer.pages) - 1, _FORM_PAGES.get(template_path.stem, 99) - 1, -1):
+            writer.remove_page(index)
 
         reader_fields = reader.get_fields() or {}
+        boxes = text_boxes(reader)
 
-        def _format_for_acro(acro_name: str, value: Any) -> str:
+        def _format_for_acro(acro_name: str, value: Any) -> FieldText:
             # Checkbox widgets don't accept the literal string "X" pypdf's
             # generic _fmt_value produces for True — pypdf only checks the
             # box when the value exactly matches one of the field's defined
@@ -264,11 +250,12 @@ class FormPopulator:
                 # populator (e.g. a multi-way radio group like Form 8316's
                 # Yes/No/Do-Not-Know questions) — pass it through as-is.
                 return str(value)
-            return _fmt_value(value)
+            text = _fmt_value(value)
+            return boxes[acro_name].fit(text) if acro_name in boxes else text
 
         # AcroForm fill — translate keys via the remap, pypdf wants strings.
         remap = remap or {}
-        str_data: Dict[str, str] = {}
+        str_data: Dict[str, FieldText] = {}
         for k, v in data.items():
             if k.startswith("_"):
                 continue
@@ -294,14 +281,20 @@ class FormPopulator:
                 template_path,
             )
         for page in writer.pages:
-            writer.update_page_form_field_values(page, str_data)
-
-        # Flatten: set the ReadOnly flag (bit 7) on every annotation.
-        for page in writer.pages:
             if "/Annots" in page:
-                for annot in page["/Annots"]:
-                    annot_obj = annot.get_object()
-                    annot_obj.update({NameObject("/Ff"): NumberObject(1 << 6)})
+                writer.update_page_form_field_values(page, str_data)
+
+        # Lock every field: add the ReadOnly bit (bit 1) and keep the others —
+        # comb, multiline, radio — which decide how a viewer redraws the value.
+        for page in writer.pages:
+            for annot in page.get("/Annots") or []:
+                widget = annot.get_object()
+                if widget.get("/Subtype") != "/Widget":
+                    continue
+                flags = widget.get("/Ff")
+                if flags is None and "/Parent" in widget:
+                    flags = widget["/Parent"].get_object().get("/Ff")
+                widget.update({NameObject("/Ff"): NumberObject(int(flags or 0) | 1)})
 
         with open(output_path, "wb") as out:
             writer.write(out)

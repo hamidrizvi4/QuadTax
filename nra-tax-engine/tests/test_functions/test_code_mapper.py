@@ -34,10 +34,10 @@ class TestIncomeCodeMapper:
         assert result["taxable_amount"] == 1500.50
         assert "statutory_rate" not in result
 
-    def test_code_36_routing(self):
-        """Code 36 (Bank Deposit Interest) is strictly excluded."""
+    def test_code_29_bank_interest_is_exempt(self):
+        """Code 29 (deposit interest) is exempt under IRC 871(i)."""
         result = self.mapper.route_1042s_income(
-            income_code=36,
+            income_code=29,
             gross_amount=50.0,
             requires_services=False,
             is_qualified_expense=False,
@@ -69,16 +69,16 @@ class TestIncomeCodeMapper:
         assert "statutory_rate" not in result
 
     def test_code_16_standard_stipend(self):
-        """Code 16 scholarship (no services, no tuition) is FDAP with 14% rate."""
+        """A taxable F/J/M/Q scholarship is treated as effectively connected
+        (IRC 871(c)): graduated rates; the 14% was only withholding."""
         result = self.mapper.route_1042s_income(
             income_code=16,
             gross_amount=5000.0,
             requires_services=False,
             is_qualified_expense=False,
         )
-        assert result["category"] == "FDAP"
+        assert result["category"] == "ECI"
         assert result["taxable_amount"] == 5000.0
-        assert result["statutory_rate"] == 0.14
 
     def test_invalid_code_type(self):
         """Non-integer codes shouldn't map successfully."""
@@ -97,9 +97,9 @@ class TestExtendedFDAPCodes:
     def setup_method(self):
         self.mapper = IncomeCodeMapper()
 
-    def test_code_22_interest_to_controlling_foreign_corp(self):
+    def test_code_22_foreign_branch_deposit_interest(self):
         r = self.mapper.route_1042s_income(22, 1000.0, False, False)
-        assert r["category"] == "FDAP"
+        assert r["category"] == "EXCLUDED"
 
     def test_code_24_qie_capital_gain_distribution(self):
         r = self.mapper.route_1042s_income(24, 500.0, False, False)

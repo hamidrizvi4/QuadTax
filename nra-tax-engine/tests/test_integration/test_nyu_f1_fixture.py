@@ -34,7 +34,7 @@ class _MockResp:
         self.choices = [_MockChoice(p)]
 
 
-def _router(model, messages, response_format, temperature=0.0):
+def _router(model, messages, response_format, temperature=0.0, **_):
     if response_format == I94DayCountParams:
         return _MockResp(I94DayCountParams(days_current_year=330, days_minus_1=200, days_minus_2=0))
     if response_format == W2Data:
@@ -110,9 +110,9 @@ class TestNYUFixture:
             },
         )
 
-        # --- Federal: same numbers as the Phase 2 China Art 20(c) fixture ---
-        assert state.tax.eci_tax_liability == 2762.0
-        assert state.tax.refund_or_owed == -1738.0
+        # --- Federal: $5k exempt under Art 20(c), Schedule A for state tax ---
+        assert state.tax.eci_tax_liability == 2549.0  # 25,000 - 1,800 state/local tax = 23,200
+        assert state.tax.refund_or_owed == -1951.0
 
         # --- NY residency: dorm exclusion → nonresident ---
         assert state.ny.residency_status == "nonresident"
@@ -120,19 +120,18 @@ class TestNYUFixture:
         assert state.ny.nyc_resident is False
 
         # --- NY allocation: 100% NY-source wages ---
-        assert state.ny.ny_source_wages == 30000.0
+        assert state.ny.ny_source_wages == 25000.0
         assert state.ny.ny_income_percentage == 1.0
 
-        # --- NY treaty add-back: $5k federal exemption added back at state ---
-        assert state.ny.ny_treaty_addback == 5000.0
-        assert state.ny.ny_agi == 30000.0  # Wages $30k = AGI (no other income)
+        # --- NY follows the federal treaty exemption: AGI = 30,000 - 5,000 ---
+        assert state.ny.ny_agi == 25000.0
 
         # --- NY standard deduction ($8,000 single 2025) ---
         assert state.ny.ny_standard_deduction == 8000.0
-        assert state.ny.ny_taxable_income == 22000.0
+        assert state.ny.ny_taxable_income == 17000.0
 
-        # --- NY state tax: ≈ $1,045 (graduated brackets through 5.5%) ---
-        assert 1000.0 <= state.ny.ny_tax_apportioned <= 1100.0
+        # --- NY state tax: 771 from the table, less the $40 household credit ---
+        assert state.ny.ny_tax_apportioned == 731.0
 
         # --- NYC: dorm → not a NYC resident, $0 NYC tax ---
         assert state.ny.nyc_tax == 0.0
@@ -140,7 +139,7 @@ class TestNYUFixture:
         # --- NY withholding: $1,200 NY + $600 NYC = $1,800 ---
         assert state.ny.ny_withholding == 1200.0
         assert state.ny.nyc_withholding == 600.0
-        # NY total state+local tax ≈ $1,045; withholding $1,800 → refund of ~$755.
+        # NY tax $731; withholding $1,800 → refund.
         assert state.ny.ny_refund_or_owed < 0
 
         # --- Required forms include IT-203 and IT-203-B ---

@@ -1,0 +1,294 @@
+"""Documents in, finished returns out, through the real API and without an LLM.
+
+Every expected number was worked out by hand from the 2025 rate schedules and
+the IRS / New York tax-table method, not copied from the engine's output.
+"""
+
+import json
+from pathlib import Path
+
+import pypdfium2
+import pytest
+from fastapi.testclient import TestClient
+from pypdf import PdfReader
+
+from src.api.main import app
+from src.assembly.form_populator import _template_stem
+from tests.test_returns.filers import ANSWERS, DOCUMENTS, FORCED
+
+TEMPLATES = Path("assets/templates/2025")
+AUTH = {"Authorization": "Bearer test-key-not-a-secret"}
+
+
+def _overlay(base, changes):
+    for key, value in changes.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _overlay(base[key], value)
+        else:
+            base[key] = value
+
+
+class Return:
+    """A filed return: the API response plus what is printed on each form."""
+
+    def __init__(self, filer, root):
+        client = TestClient(app)
+        draft = client.post(
+            "/api/v1/draft", json={"documents": [DOCUMENTS[filer]]}, headers=AUTH
+        ).json()
+        self.draft = draft
+        _overlay(draft["intake"], ANSWERS[filer])
+        response = client.post(
+            "/api/v1/submit",
+            json={
+                "intake": draft["intake"],
+                "documents": draft["documents"],
+                "force_assembly": filer in FORCED,
+            },
+            headers=AUTH,
+        )
+        assert response.status_code == 200, response.text
+        self.body = response.json()
+        self.folder = root / self.body["filing_id"]
+        self.packets = {p["id"]: p for p in self.body["packets"]}
+        self.pdfs = {
+            name: client.get(
+                f"/api/v1/filings/{self.body['filing_id']}/packets/{name}", headers=AUTH
+            ).content
+            for name in self.packets
+        }
+
+    def form(self, name):
+        """Human field name -> printed value, for the filled boxes of one form."""
+        (path,) = self.folder.glob(f"forms/*_{name}.pdf")
+        fields = PdfReader(str(path)).get_fields()
+        remap = json.loads((TEMPLATES / f"{_template_stem(name)}_fields.json").read_text("utf-8"))
+        return {
+            key: str(fields[target].get("/V", ""))
+            for key, target in remap.items()
+            if isinstance(target, str) and fields[target].get("/V") not in (None, "", "/Off")
+        }
+
+
+@pytest.fixture(scope="module")
+def returns(tmp_path_factory):
+    root = tmp_path_factory.mktemp("filings")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("QUADTAX_FILINGS_DIR", str(root))
+        yield {filer: Return(filer, root) for filer in DOCUMENTS}
+
+
+FORMS = {
+    "china_phd": {
+        "federal": ["1040-NR", "Schedule-OI", "Schedule-A", "8843"],
+        "ny": ["IT-203", "IT-203-B"],
+    },
+    "india_fica": {
+        "federal": ["1040-NR", "Schedule-OI", "8843"],
+        "ny": ["IT-203"],
+        "fica_843": ["843", "8316"],
+    },
+    "germany_researcher": {
+        "federal": ["1040-NR", "Schedule-NEC", "Schedule-OI", "Schedule-A", "8843", "W-7"],
+        "ny": ["IT-203", "IT-203-B"],
+    },
+    "no_income": {"federal": ["8843"]},
+    "korea_left_us": {"federal": ["1040-NR", "Schedule-OI", "8843"], "ny": ["IT-203"]},
+}
+
+
+@pytest.mark.parametrize("filer", FORMS)
+def test_only_the_needed_forms(returns, filer):
+    assert {k: p["forms"] for k, p in returns[filer].packets.items()} == FORMS[filer]
+
+
+LINES = {
+    # W-2 25,000 + 1042-S wages 5,000 (Art. 20(c)) + stipend 8,000 (Art. 20(b)).
+    # 25,000 - 1,050 NY tax withheld = 23,950 → table row 23,950-24,000.
+    ("china_phd", "1040-NR"): {
+        "first_name_mi": "Ming",
+        "last_name": "Chen",
+        "identifying_number": "123456789",
+        "line_1a_wages": "25000",
+        "line_1k_treaty_exempt": "13000",
+        "line_11_agi": "25000",
+        "line_12_deduction": "1050",
+        "line_15_taxable_income": "23950",
+        "line_16_tax": "2639",
+        "line_24_total_tax": "2639",
+        "line_25a_w2_withholding": "2400",
+        "line_37_owed": "239",
+    },
+    # 25,000 - 8,000 = 17,000 → 771, less the $40 household credit.
+    ("china_phd", "IT-203"): {
+        "your_ssn": "123456789",
+        "line_36_dollars": "17000",
+        "line_38_dollars": "771",
+        "line_45_dollars": "1.0000",
+        "line_50_dollars": "731",
+        "line_62_dollars": "1050",
+        "line_68_dollars": "319",
+        "routing_number": "021000021",
+        "account_number": "000123456789",
+    },
+    # W-2 18,000 + taxable stipend 6,000; Art. 21(2) standard deduction 15,750.
+    ("india_fica", "1040-NR"): {
+        "line_1a_wages": "18000",
+        "line_8_additional_income": "6000",
+        "line_11_agi": "24000",
+        "line_12_deduction": "15750",
+        "line_15_taxable_income": "8250",
+        "line_16_tax": "828",
+        "line_25a_w2_withholding": "1500",
+        "line_25g_1042s_withholding": "840",
+        "line_35a_direct_deposit_refund": "1512",
+    },
+    ("india_fica", "IT-203"): {
+        "line_16_federal": "6000",
+        "line_36_dollars": "16000",
+        "line_38_dollars": "716",
+        "line_50_dollars": "676",
+        "line_62_dollars": "640",
+        "line_70_dollars": "36",
+    },
+    ("india_fica", "843"): {
+        "line_1_amount_to_refund": "1377",
+        "period_from": "01/01/2025",
+        "period_to": "12/31/2025",
+        "address_state": "NJ",
+        "address_zip": "07302",
+        "line_7_none_of_the_above": "/4",
+    },
+    # 62,000 - 2,900 = 59,100 → 7,922; dividends 900 × 30% = 270.
+    ("germany_researcher", "1040-NR"): {
+        "line_1a_wages": "62000",
+        "line_16_tax": "7922",
+        "line_23a_fdap_tax": "270",
+        "line_24_total_tax": "8192",
+        "line_37_owed": "1991",
+        "signature_occupation": "Researcher",
+    },
+    ("germany_researcher", "W-7"): {
+        "reason_f": "/1",
+        "mailing_address_line1": (
+            "1200 AMSTERDAM AVENUE COLUMBIA FACULTY RESIDENCE BUILDING APARTMENT 1407B"
+        ),
+        "foreign_city_country": "Sigmaringen, 72488, Germany",
+        "country_of_birth": "Germany",
+        "sex_male": "/1",
+        "passport_number": "C01X00T47",
+        "passport_expiration": "05022031",
+        "visa_type": "J-1, 20254711, 06/30/2027",
+        "us_entry_date": "01102025",
+        "school_name": "Columbia University",
+        "school_length_of_stay": "21 months",
+    },
+    ("germany_researcher", "IT-203"): {
+        "spouse_first_name": "Annika",
+        "line_38_dollars": "2806",
+        "line_68_dollars": "94",
+    },
+    ("no_income", "8843"): {
+        "part_I_address_foreign_line1": "14 Koregaon Park Road, Pune, Maharashtra 411001, India",
+        "part_I_address_us_line1": "88 Montgomery St Apt 5B, Jersey City, NJ 07302",
+    },
+    # Art. 21(1): 2,000 of 48,000 exempt → 46,000 → 5,285; tuition scholarship is free.
+    ("korea_left_us", "1040-NR"): {
+        "us_address_line1": "12 Teheran-ro, Gangnam-gu",
+        "us_city": "Seoul",
+        "foreign_country_name": "South Korea",
+        "foreign_postal_code": "06234",
+        "line_1a_wages": "46000",
+        "line_1k_treaty_exempt": "2000",
+        "line_16_tax": "5285",
+        "line_37_owed": "5285",
+    },
+    ("korea_left_us", "IT-203"): {"line_38_dollars": "1926", "line_70_dollars": "1926"},
+}
+
+
+@pytest.mark.parametrize("filer,form", LINES, ids=lambda v: v)
+def test_printed_lines(returns, filer, form):
+    printed = returns[filer].form(form)
+    expected = LINES[filer, form]
+    assert {key: printed.get(key) for key in expected} == expected
+
+
+BLANK = {
+    # A US mailing address leaves the foreign-address boxes empty.
+    ("china_phd", "1040-NR"): ["foreign_country_name", "line_8_additional_income"],
+    ("china_phd", "8843"): ["part_I_address_us_line1", "part_I_address_foreign_line1"],
+    ("korea_left_us", "1040-NR"): ["us_state", "us_zip", "line_34_overpaid"],
+    ("india_fica", "1040-NR"): ["line_1k_treaty_exempt", "line_37_owed"],
+}
+
+
+@pytest.mark.parametrize("filer,form", BLANK, ids=lambda v: v)
+def test_lines_that_must_stay_blank(returns, filer, form):
+    printed = returns[filer].form(form)
+    assert {key: printed[key] for key in BLANK[filer, form] if key in printed} == {}
+
+
+@pytest.mark.parametrize("filer", DOCUMENTS)
+def test_1040nr_adds_up(returns, filer):
+    if "1040-NR" not in returns[filer].packets["federal"]["forms"]:
+        return
+    printed = returns[filer].form("1040-NR")
+
+    def line(prefix):
+        return sum(int(v) for k, v in printed.items() if k.startswith(f"line_{prefix}_"))
+
+    assert line("9") == line("1z") + line("8")
+    assert line("15") == max(0, line("11b") - line("14"))
+    assert line("24") == line("22") + line("23d")
+    assert line("33") == line("25d") + line("25g") + line("26")
+    assert line("34") - line("37") == line("33") - line("24")
+
+
+@pytest.mark.parametrize("filer", DOCUMENTS)
+def test_packet_shows_every_value_without_a_form_viewer(returns, filer):
+    """Chrome's PDF engine draws no form fields in a merged file: values must be page content."""
+    filed = returns[filer]
+    for packet, content in filed.pdfs.items():
+        document = pypdfium2.PdfDocument(content)
+        assert document.get_formtype() == 0
+        text = "".join(
+            "".join(document[i].get_textpage().get_text_range().split())
+            for i in range(len(document))
+        )
+        for form in filed.packets[packet]["forms"]:
+            for key, value in filed.form(form).items():
+                if not value.startswith("/"):
+                    assert "".join(value.split()) in text, f"{form} {key}: {value!r} not visible"
+
+
+def test_questions_are_few(returns):
+    """A student with every document answers at most six things before the review."""
+    asked = [
+        f["path"]
+        for f in returns["india_fica"].draft["fields"]
+        if f["needs_answer"] and not f["show_if"]
+    ]
+    assert asked == [
+        "identity.foreign_address_line1",
+        "identity.foreign_city",
+        "income.is_qualified_expense",
+        "extras.filed_previous_federal_return",
+        "ny.is_student_dorm",
+        "declarations.foreign_financial_account",
+    ]
+
+
+def test_unknown_researcher_treaty_stops_the_return():
+    client = TestClient(app)
+    draft = client.post(
+        "/api/v1/draft", json={"documents": [DOCUMENTS["germany_researcher"]]}, headers=AUTH
+    ).json()
+    _overlay(draft["intake"], ANSWERS["germany_researcher"])
+    response = client.post(
+        "/api/v1/submit",
+        json={"intake": draft["intake"], "documents": draft["documents"]},
+        headers=AUTH,
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["error"] == "human_review_required"

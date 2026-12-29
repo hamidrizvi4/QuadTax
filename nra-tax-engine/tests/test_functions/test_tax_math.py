@@ -12,29 +12,29 @@ class TestTaxCalculator:
 
     def test_eci_base_bracket(self):
         """Test $10,000 ECI: Fully contained within the 10% bracket."""
-        # 10,000 * 0.10 = 1000
+        # Tax-table row 10,000-10,050: 10,025 * 0.10 = 1,002.50
         result = self.calc.calculate_tax_liability(
             eci_taxable_income=10000.0,
             fdap_taxable_income=0.0,
             fdap_rate=0.30
         )
-        assert result["eci_tax_liability"] == 1000.0
+        assert result["eci_tax_liability"] == 1003.0
         assert result["fdap_tax_liability"] == 0.0
-        assert result["total_tax_liability"] == 1000.0
+        assert result["total_tax_liability"] == 1003.0
 
     def test_eci_bracket_crossing(self):
         """Test $50,000 ECI: Crosses the 10%, 12%, and 22% brackets."""
         # Brackets:
         # 10% on first $11,925 = $1,192.50
         # 12% on next ($48,475 - $11,925) = 12% of $36,550 = $4,386.00
-        # 22% on remaining ($50,000 - $48,475) = 22% of $1,525 = $335.50
-        # Total ECI tax = 1192.50 + 4386.00 + 335.50 = 5914.00
+        # 22% on the rest of the tax-table row midpoint ($50,025 - $48,475) = $341.00
+        # Total ECI tax = 1192.50 + 4386.00 + 341.00 = 5919.50
         result = self.calc.calculate_tax_liability(
             eci_taxable_income=50000.0,
             fdap_taxable_income=0.0,
             fdap_rate=0.30
         )
-        assert result["eci_tax_liability"] == 5914.0
+        assert result["eci_tax_liability"] == 5920.0
 
     def test_pure_fdap_student_stipend(self):
         """Test $10,000 FDAP at the student 14% rate with no ECI."""
@@ -67,7 +67,7 @@ class TestTaxCalculatorFilingStatusRouting:
         qss = TaxCalculator(tax_year=2025, filing_status="qss")
         # $20,000 falls entirely in the 10% bracket for QSS.
         result = qss.calculate_tax_liability(20000.0, 0.0, 0.0)
-        assert result["eci_tax_liability"] == 2000.0
+        assert result["eci_tax_liability"] == 2003.0
 
     def test_invalid_filing_status_rejected(self):
         with pytest.raises(ValueError):

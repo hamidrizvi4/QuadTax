@@ -28,6 +28,9 @@ from typing import TYPE_CHECKING, Dict, List, Optional
 
 from pypdf import PdfReader, PdfWriter
 
+from src.assembly.flatten import flatten_page
+from src.assembly.form_list import forms_to_file
+
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
 
@@ -73,6 +76,9 @@ class PacketManifest:
     mailing_address: Dict[str, str] = field(default_factory=dict)
     has_payment: bool = False
     has_w7: bool = False
+    title: str = ""
+    amount: float = 0.0                         # positive = pay, negative = refund
+    checklist: List[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -84,6 +90,9 @@ class PacketManifest:
             "mailing_address": self.mailing_address,
             "has_payment": self.has_payment,
             "has_w7": self.has_w7,
+            "title": self.title,
+            "amount": self.amount,
+            "checklist": self.checklist,
         }
 
 
@@ -165,19 +174,17 @@ class MailingPackager:
         forms_dir: Path,
         output_dir: Path,
     ) -> PacketManifest:
-        # Federal forms required, in Pub 519 Ch 8 order. Exclude Form 843
-        # (mails separately) — handled in the FICA packet path below.
-        present = {f for f in state.forms_required + ["1040-NR", "Schedule-OI", "8843"]}
-        if float(state.income.fdap_taxable_total) > 0:
-            present.add("Schedule-NEC")
-        if float((state.sch_a or {}).get("total", 0.0)) > 0:
-            present.add("Schedule-A")
+        # Pub 519 Ch 8 order. Form 843 mails separately — see the FICA packet.
+        present = set(forms_to_file(state))
+        only_8843 = present == {"8843"}
         ordered = [f for f in FEDERAL_ASSEMBLY_ORDER if f in present]
 
         # Decide the mailing destination.
         has_balance_due = float(state.tax.refund_or_owed) > 0
         has_w7 = "W-7" in present
-        if has_w7:
+        if only_8843:
+            address_key = "form_8843_only_no_1040nr"
+        elif has_w7:
             address_key = "form_w7_itin_application"
         elif has_balance_due:
             address_key = "1040nr_with_payment"
@@ -191,6 +198,9 @@ class MailingPackager:
             mailing_address=address,
             has_payment=has_balance_due,
             has_w7=has_w7,
+            title="Form 8843" if only_8843 else "Federal Tax Return (Form 1040-NR)",
+            amount=float(state.tax.refund_or_owed),
+            checklist=_federal_checklist(state, only_8843, has_balance_due, has_w7),
         )
 
         # Try the PDF merge path; fall back to JSON manifest.
@@ -216,7 +226,8 @@ class MailingPackager:
         forms_dir: Path,
         output_dir: Path,
     ) -> Optional[PacketManifest]:
-        ny_forms_present = [f for f in NY_ASSEMBLY_ORDER if f in state.forms_required]
+        to_file = forms_to_file(state)
+        ny_forms_present = [f for f in NY_ASSEMBLY_ORDER if f in to_file]
         if not ny_forms_present:
             return None
 
@@ -237,6 +248,21 @@ class MailingPackager:
             forms_in_order=ny_forms_present,
             mailing_address=address,
             has_payment=has_balance_due,
+            title="New York State Return (Form IT-203)",
+            amount=float(state.ny.ny_refund_or_owed),
+            checklist=[
+                "Sign and date page 4 of Form IT-203.",
+                "Complete and attach Form IT-2 (summary of your W-2s). New York does not "
+                "accept the W-2 itself in its place; QuadTax does not have this form yet.",
+                "Attach a copy of your complete federal Form 1040-NR.",
+                *(
+                    ["Enclose a check payable to **New York State Income Tax**, with the last "
+                     f"four digits of your SSN and \"{state.tax_year} Income Tax\" written on it, "
+                     "together with Form IT-201-V."]
+                    if has_balance_due
+                    else []
+                ),
+            ],
         )
 
         pdf_path = self._merge_pdfs(forms_dir, ny_forms_present, output_dir / "packet_NY.pdf")
@@ -271,6 +297,23 @@ class MailingPackager:
             forms_in_order=fica_forms,
             mailing_address=address,
             has_payment=False,
+            title="FICA Refund Claim (Form 843)",
+            amount=-(
+                float(state.fica.incorrect_ss_withheld)
+                + float(state.fica.incorrect_medicare_withheld)
+            ),
+            checklist=[
+                "Ask your employer for the refund first. File this claim only if they refuse "
+                "or do not answer.",
+                "Sign and date Form 843.",
+                "**Form 8316 is included in this packet, pre-filled** — sign and date it. It "
+                "is your own certification that your employer has not refunded the tax, not "
+                "a statement from them.",
+                "Attach a copy of each W-2 showing the FICA withholding.",
+                "Attach copies of your visa, I-94 and I-20 or DS-2019 (and your EAD if you "
+                "worked on OPT).",
+                "Mail this claim SEPARATELY from your 1040-NR — do NOT bundle.",
+            ],
         )
         pdf_path = self._merge_pdfs(forms_dir, fica_forms, output_dir / "packet_843.pdf")
         if pdf_path is not None:
@@ -305,20 +348,16 @@ class MailingPackager:
         ordered_forms: List[str],
         output_path: Path,
     ) -> Optional[Path]:
-        """Merge the form PDFs into one combined packet. Returns None if any are missing."""
+        """Merge the form PDFs into one packet; None unless every form has a PDF."""
         writer = PdfWriter()
-        any_pdf = False
         for form in ordered_forms:
-            pdfs = list(forms_dir.glob(f"*_{form}.pdf"))
+            pdfs = sorted(forms_dir.glob(f"*_{form}.pdf"))
             if not pdfs:
-                # If even one form lacks a PDF we fall back to JSON manifest.
                 return None
             for pdf in pdfs:
-                reader = PdfReader(str(pdf))
-                for page in reader.pages:
-                    writer.add_page(page)
-                any_pdf = True
-        if not any_pdf:
+                for page in PdfReader(str(pdf)).pages:
+                    flatten_page(writer, writer.add_page(page))
+        if not writer.pages:
             return None
         with open(output_path, "wb") as f:
             writer.write(f)
@@ -369,71 +408,52 @@ class MailingPackager:
 
         forms_list = "\n".join(f"- {f}" for f in packet.forms_in_order) or "- (none)"
 
-        if packet.name == "federal":
-            title = "Federal Tax Return (Form 1040-NR)"
-            money_line = (
-                f"**Federal refund:** ${-float(state.tax.refund_or_owed):,.2f}"
-                if state.tax.refund_or_owed < 0
-                else f"**Federal balance due:** ${float(state.tax.refund_or_owed):,.2f}"
-            )
-            extra_notes = []
-            if packet.has_payment:
-                extra_notes.append(
-                    "- Enclose a check payable to **United States Treasury**. "
-                    "Write your SSN/ITIN, the tax year, and \"Form 1040-NR\" on the check."
-                )
-            if packet.has_w7:
-                extra_notes.append(
-                    "- Attach **Form W-7** with original (or certified-copy) identity "
-                    "documents per the W-7 instructions. The 1040-NR packet must mail "
-                    "to the ITIN Operations address shown above, NOT the regular Austin address."
-                )
-        elif packet.name == "ny":
-            title = "New York State Return (Form IT-203)"
-            money_line = (
-                f"**NY refund:** ${-float(state.ny.ny_refund_or_owed):,.2f}"
-                if state.ny.ny_refund_or_owed < 0
-                else f"**NY balance due:** ${float(state.ny.ny_refund_or_owed):,.2f}"
-            )
-            extra_notes = []
-            if packet.has_payment:
-                extra_notes.append(
-                    "- Enclose a check payable to **New York State Income Tax**."
-                )
-        elif packet.name == "fica_843":
-            title = "FICA Refund Claim (Form 843)"
-            total_fica = float(state.fica.incorrect_ss_withheld) + float(
-                state.fica.incorrect_medicare_withheld
-            )
-            money_line = f"**FICA refund claim:** ${total_fica:,.2f}"
-            extra_notes = [
-                "- Attach a copy of each W-2 showing the FICA withholding.",
-                "- **Form 8316 is included in this packet, pre-filled** — sign and "
-                "date it before mailing. It's your own certification that your "
-                "employer has not refunded the tax, not a statement from them.",
-                "- Attach copies of your I-94 and visa stamp evidencing exempt status.",
-                "- This claim mails SEPARATELY from your 1040-NR — do NOT bundle.",
-            ]
+        kind = {"federal": "Federal", "ny": "NY"}.get(packet.name, "FICA")
+        if packet.amount < 0:
+            label = "FICA refund claim" if kind == "FICA" else f"{kind} refund"
+            money_line = f"**{label}:** ${-packet.amount:,.2f}"
         else:
-            title = "Tax Return Packet"
-            money_line = ""
-            extra_notes = []
-
-        extras = "\n".join(extra_notes)
+            money_line = f"**{kind} balance due:** ${packet.amount:,.2f}"
+        checklist = "\n".join(f"- {item}" for item in packet.checklist)
         return (
-            f"# {title} — Tax Year {state.tax_year}\n\n"
+            f"# {packet.title} — Tax Year {state.tax_year}\n\n"
             f"**Filer:** {name}\n  \n"
             f"**Taxpayer ID:** {tin}\n  \n"
             f"{money_line}\n\n"
             f"## Mail to\n\n{addr_lines}\n\n"
             f"## Enclosed forms (in Pub 519 Ch 8 assembly order)\n\n{forms_list}\n\n"
             f"## Before mailing\n\n"
-            f"- **Sign and date** the 1040-NR (or IT-203 / Form 843) on the signature line.\n"
+            f"{checklist}\n"
             f"- Make a complete photocopy for your records.\n"
             f"- Use certified mail with return receipt or a trackable carrier.\n"
-            + (f"\n{extras}\n" if extras else "")
-            + "\n*Generated by QuadTax.*\n"
+            "\n*Generated by QuadTax.*\n"
         )
+
+
+def _federal_checklist(
+    state: "ReturnStateObject", only_8843: bool, has_balance_due: bool, has_w7: bool
+) -> List[str]:
+    if only_8843:
+        return ["Sign and date Form 8843. No tax return is needed because you had no US income."]
+    items = ["Sign and date Form 1040-NR on page 2."]
+    if state.tax.line_8_scholarship > 0:
+        amount = f"{state.tax.line_8_scholarship:,.0f}"
+        items.append(
+            f"Add Schedule 1 (Form 1040): enter {amount} on lines 8r, 9 and 10. Place it right "
+            "behind Form 1040-NR."
+        )
+    items.append("Attach a copy of each W-2 and 1042-S to the front of Form 1040-NR.")
+    if has_balance_due:
+        items.append(
+            "Enclose a check payable to **United States Treasury**, with your SSN/ITIN, "
+            f'"{state.tax_year} Form 1040-NR" written on it.'
+        )
+    if has_w7:
+        items.append(
+            "Attach **Form W-7** with original (or certified-copy) identity documents. The whole "
+            "packet mails to the ITIN Operations address shown here, NOT the regular address."
+        )
+    return items
 
 
 def _strip_meta(value):

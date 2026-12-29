@@ -1,0 +1,403 @@
+{
+ "china_phd": {
+  "i94": {
+   "travel_events": [
+    {
+     "date": "2025-08-24",
+     "kind": "arrival"
+    },
+    {
+     "date": "2025-06-02",
+     "kind": "departure"
+    },
+    {
+     "date": "2024-08-21",
+     "kind": "arrival"
+    },
+    {
+     "date": "2024-05-28",
+     "kind": "departure"
+    },
+    {
+     "date": "2023-08-19",
+     "kind": "arrival"
+    }
+   ],
+   "latest_entry_date": "2025-08-24",
+   "latest_class_of_admission": "F1",
+   "days_current_year": 283,
+   "days_minus_1": 282,
+   "days_minus_2": 135
+  },
+  "w2s": [
+   {
+    "box_1_wages": 25000.0,
+    "box_2_fed_withholding": 2400.0,
+    "box_15_state": "NY",
+    "box_16_state_wages": 30000.0,
+    "box_17_state_income_tax": 1050.4,
+    "employer_name": "NEW YORK UNIVERSITY",
+    "employer_ein": "135562308",
+    "employer_state": "NY",
+    "employee_name": "MING CHEN",
+    "employee_ssn_or_itin": "123456789",
+    "employee_address": "33 WASHINGTON SQ W",
+    "employee_apt": "RM 1204",
+    "employee_city": "NEW YORK",
+    "employee_state": "NY",
+    "employee_zip": "10011",
+    "tax_year": 2025
+   }
+  ],
+  "form_1042s": [
+   {
+    "income_code": 20,
+    "gross_income": 5000.0,
+    "chapter_indicator": 3,
+    "exemption_code": "04",
+    "withholding_agent_name": "NEW YORK UNIVERSITY",
+    "withholding_agent_state": "NY",
+    "recipient_name": "MING CHEN",
+    "recipient_country_code": "CN",
+    "recipient_address": "33 WASHINGTON SQ W RM 1204",
+    "recipient_city_state_zip": "NEW YORK NY 10011",
+    "recipient_us_tin": "123456789",
+    "tax_year": 2025
+   },
+   {
+    "income_code": 16,
+    "gross_income": 8000.0,
+    "chapter_indicator": 3,
+    "exemption_code": "04",
+    "withholding_agent_name": "NEW YORK UNIVERSITY",
+    "withholding_agent_state": "NY",
+    "recipient_name": "MING CHEN",
+    "recipient_country_code": "CN",
+    "recipient_address": "33 WASHINGTON SQ W RM 1204",
+    "recipient_city_state_zip": "NEW YORK NY 10011",
+    "recipient_us_tin": "123456789",
+    "tax_year": 2025
+   }
+  ],
+  "passport": {
+   "mrz_line_1": "P<CHNCHEN<<MING<<<<<<<<<<<<<<<<<<<<<<",
+   "mrz_line_2": "EJ48290170CHN9903148M3105191<<<<<<<<8",
+   "last_name": "Chen",
+   "first_name": "Ming",
+   "passport_number": "EJ4829017",
+   "nationality": "CN",
+   "issuing_country": "CN",
+   "date_of_birth": "1999-03-14",
+   "mrz_verified": true
+  },
+  "school": {
+   "form_type": "I-20",
+   "school_name": "New York University",
+   "school_address": "383 Lafayette Street, New York, NY 10003",
+   "school_state": "NY",
+   "official_name": "Laura Bennett",
+   "education_level": "DOCTORATE",
+   "major": "Physics 40.0801",
+   "program_start_date": "2023-09-02",
+   "program_end_date": "2028-05-31",
+   "last_name": "Chen",
+   "first_name": "Ming",
+   "date_of_birth": "1999-03-14",
+   "country_of_citizenship": "CN"
+  }
+ },
+ "india_fica": {
+  "i94": {
+   "travel_events": [
+    {
+     "date": "2025-01-18",
+     "kind": "arrival"
+    },
+    {
+     "date": "2024-12-17",
+     "kind": "departure"
+    },
+    {
+     "date": "2024-08-22",
+     "kind": "arrival"
+    }
+   ],
+   "latest_entry_date": "2025-01-18",
+   "days_current_year": 348,
+   "days_minus_1": 118
+  },
+  "w2s": [
+   {
+    "box_1_wages": 18000.0,
+    "box_2_fed_withholding": 1500.0,
+    "box_3_ss_wages": 18000.0,
+    "box_4_ss_withheld": 1116.0,
+    "box_5_medicare_wages": 18000.0,
+    "box_6_medicare_withheld": 261.0,
+    "box_15_state": "NY",
+    "box_16_state_wages": 18000.0,
+    "box_17_state_income_tax": 640.0,
+    "employer_name": "NEW YORK UNIVERSITY",
+    "employer_ein": "135562308",
+    "employer_state": "NY",
+    "employee_name": "PRIYA R SHARMA",
+    "employee_ssn_or_itin": "234567891",
+    "employee_address": "88 MONTGOMERY ST",
+    "employee_apt": "APT 5B",
+    "employee_city": "JERSEY CITY",
+    "employee_state": "NJ",
+    "employee_zip": "07302",
+    "tax_year": 2025
+   }
+  ],
+  "form_1042s": [
+   {
+    "income_code": 16,
+    "gross_income": 6000.0,
+    "chapter_indicator": 3,
+    "exemption_code": "00",
+    "exemption_rate": 14.0,
+    "fed_withheld": 840.0,
+    "total_withholding_credit": 840.0,
+    "withholding_agent_name": "NEW YORK UNIVERSITY",
+    "withholding_agent_state": "NY",
+    "recipient_name": "PRIYA R SHARMA",
+    "recipient_country_code": "IN",
+    "recipient_address": "88 MONTGOMERY ST APT 5B",
+    "recipient_city_state_zip": "JERSEY CITY NJ 07302",
+    "recipient_us_tin": "234567891",
+    "tax_year": 2025
+   }
+  ],
+  "passport": {
+   "mrz_line_1": "P<INDSHARMA<<PRIYA<R<<<<<<<<<<<<<<<<<<<<<<",
+   "mrz_line_2": "T8203914<6IND0109224F3208117<<<<<<<<<<<<<<6",
+   "last_name": "Sharma",
+   "first_name": "Priya R",
+   "passport_number": "T8203914",
+   "nationality": "IN",
+   "issuing_country": "IN",
+   "date_of_birth": "2001-09-22",
+   "mrz_verified": true
+  },
+  "school": {
+   "form_type": "I-20",
+   "school_name": "New York University",
+   "school_address": "383 Lafayette Street, New York, NY 10003",
+   "school_state": "NY",
+   "official_name": "Marcus Lee",
+   "education_level": "MASTER'S",
+   "major": "Data Science 30.7001",
+   "program_start_date": "2024-09-03",
+   "program_end_date": "2026-05-20",
+   "last_name": "Sharma",
+   "first_name": "Priya R",
+   "date_of_birth": "2001-09-22",
+   "country_of_citizenship": "IN"
+  }
+ },
+ "germany_researcher": {
+  "i94": {
+   "travel_events": [
+    {
+     "date": "2025-01-10",
+     "kind": "arrival"
+    }
+   ],
+   "latest_entry_date": "2025-01-10",
+   "latest_class_of_admission": "J1",
+   "days_current_year": 356
+  },
+  "w2s": [
+   {
+    "box_1_wages": 62000.4,
+    "box_2_fed_withholding": 6200.55,
+    "box_3_ss_wages": 18000.0,
+    "box_5_medicare_wages": 18000.0,
+    "box_15_state": "NY",
+    "box_16_state_wages": 18000.0,
+    "box_17_state_income_tax": 2900.35,
+    "employer_name": "THE TRUSTEES OF COLUMBIA UNIVERSITY IN THE CITY OF NEW YORK",
+    "employer_ein": "135562308",
+    "employer_state": "NY",
+    "employee_name": "MAXIMILIAN-ALEXANDER VON HOHENZOLLERN-SIGMARINGEN",
+    "employee_address": "1200 AMSTERDAM AVENUE COLUMBIA FACULTY RESIDENCE BUILDING",
+    "employee_apt": "APARTMENT 1407B",
+    "employee_city": "NEW YORK",
+    "employee_state": "NY",
+    "employee_zip": "10027",
+    "tax_year": 2025,
+    "employer_address": "615 West 131st Street, New York, NY 10027"
+   }
+  ],
+  "form_1099s": [
+   {
+    "form_kind": "DIV",
+    "gross_amount": 900.0,
+    "payer_name": "Broker",
+    "tax_year": 2025
+   },
+   {
+    "form_kind": "INT",
+    "gross_amount": 120.0,
+    "payer_name": "Bank",
+    "tax_year": 2025
+   }
+  ],
+  "passport": {
+   "mrz_line_1": "P<INDSHARMA<<PRIYA<R<<<<<<<<<<<<<<<<<<<<<<",
+   "mrz_line_2": "T8203914<6IND0109224F3208117<<<<<<<<<<<<<<6",
+   "last_name": "von Hohenzollern-Sigmaringen",
+   "first_name": "Maximilian-Alexander Friedrich",
+   "passport_number": "C01X00T47",
+   "nationality": "DE",
+   "issuing_country": "DE",
+   "date_of_birth": "2001-09-22",
+   "mrz_verified": true,
+   "sex": "M",
+   "expiration_date": "2031-05-02"
+  },
+  "school": {
+   "form_type": "DS-2019",
+   "school_name": "Columbia University",
+   "school_address": "2960 Broadway, New York, NY 10027",
+   "school_state": "NY",
+   "official_name": "Jane Q. Responsible Officer",
+   "education_level": "MASTER'S",
+   "exchange_category": "Research Scholar",
+   "major": "Data Science 30.7001",
+   "program_start_date": "2024-09-03",
+   "program_end_date": "2026-05-20",
+   "last_name": "von Hohenzollern-Sigmaringen",
+   "first_name": "Maximilian-Alexander Friedrich",
+   "date_of_birth": "2001-09-22",
+   "country_of_citizenship": "DE"
+  }
+ },
+ "no_income": {
+  "i94": {
+   "travel_events": [
+    {
+     "date": "2025-01-18",
+     "kind": "arrival"
+    },
+    {
+     "date": "2024-12-17",
+     "kind": "departure"
+    },
+    {
+     "date": "2024-08-22",
+     "kind": "arrival"
+    }
+   ],
+   "latest_entry_date": "2025-01-18",
+   "days_current_year": 348,
+   "days_minus_1": 118
+  },
+  "passport": {
+   "mrz_line_1": "P<INDSHARMA<<PRIYA<R<<<<<<<<<<<<<<<<<<<<<<",
+   "mrz_line_2": "T8203914<6IND0109224F3208117<<<<<<<<<<<<<<6",
+   "last_name": "Sharma",
+   "first_name": "Priya R",
+   "passport_number": "T8203914",
+   "nationality": "IN",
+   "issuing_country": "IN",
+   "date_of_birth": "2001-09-22",
+   "mrz_verified": true
+  },
+  "school": {
+   "form_type": "I-20",
+   "school_name": "New York University",
+   "school_address": "383 Lafayette Street, New York, NY 10003",
+   "school_state": "NY",
+   "official_name": "Marcus Lee",
+   "education_level": "MASTER'S",
+   "major": "Data Science 30.7001",
+   "program_start_date": "2024-09-03",
+   "program_end_date": "2026-05-20",
+   "last_name": "Sharma",
+   "first_name": "Priya R",
+   "date_of_birth": "2001-09-22",
+   "country_of_citizenship": "IN"
+  }
+ },
+ "korea_left_us": {
+  "i94": {
+   "travel_events": [
+    {
+     "date": "2023-08-15",
+     "kind": "arrival"
+    },
+    {
+     "date": "2025-11-30",
+     "kind": "departure"
+    }
+   ],
+   "latest_entry_date": "2025-01-18",
+   "days_current_year": 348,
+   "days_minus_1": 118
+  },
+  "w2s": [
+   {
+    "box_1_wages": 48000,
+    "box_3_ss_wages": 18000.0,
+    "box_5_medicare_wages": 18000.0,
+    "box_15_state": "NY",
+    "box_16_state_wages": 18000.0,
+    "employer_name": "NEW YORK UNIVERSITY",
+    "employer_ein": "135562308",
+    "employer_state": "NY",
+    "employee_name": "JIWOO KIM",
+    "employee_ssn_or_itin": "345678912",
+    "employee_address": "88 MONTGOMERY ST",
+    "employee_apt": "APT 5B",
+    "employee_city": "JERSEY CITY",
+    "employee_state": "NJ",
+    "employee_zip": "07302",
+    "tax_year": 2025
+   }
+  ],
+  "form_1042s": [
+   {
+    "income_code": 16,
+    "gross_income": 9000,
+    "chapter_indicator": 3,
+    "exemption_code": "00",
+    "withholding_agent_name": "NEW YORK UNIVERSITY",
+    "withholding_agent_state": "NY",
+    "recipient_name": "JIWOO KIM",
+    "recipient_country_code": "KR",
+    "recipient_address": "88 MONTGOMERY ST APT 5B",
+    "recipient_city_state_zip": "JERSEY CITY NJ 07302",
+    "recipient_us_tin": "345678912",
+    "tax_year": 2025
+   }
+  ],
+  "passport": {
+   "mrz_line_1": "P<INDSHARMA<<PRIYA<R<<<<<<<<<<<<<<<<<<<<<<",
+   "mrz_line_2": "T8203914<6IND0109224F3208117<<<<<<<<<<<<<<6",
+   "last_name": "Kim",
+   "first_name": "Jiwoo",
+   "passport_number": "M12345678",
+   "nationality": "KR",
+   "issuing_country": "KR",
+   "date_of_birth": "2001-09-22",
+   "mrz_verified": true
+  },
+  "school": {
+   "form_type": "I-20",
+   "school_name": "New York University",
+   "school_address": "383 Lafayette Street, New York, NY 10003",
+   "school_state": "NY",
+   "official_name": "Marcus Lee",
+   "education_level": "MASTER'S",
+   "major": "Data Science 30.7001",
+   "program_start_date": "2024-09-03",
+   "program_end_date": "2026-05-20",
+   "last_name": "Kim",
+   "first_name": "Jiwoo",
+   "date_of_birth": "2001-09-22",
+   "country_of_citizenship": "KR"
+  }
+ }
+}

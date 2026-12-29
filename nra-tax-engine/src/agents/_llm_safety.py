@@ -26,11 +26,14 @@ from typing import Any, Iterable, Optional, Type, TypeVar
 
 from pydantic import BaseModel
 
+from src.llm_config import SECONDARY_MODEL, privacy_options
+
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 
 _DUAL_EXTRACT_ENV = "QUADTAX_DUAL_EXTRACT"
+MAX_OUTPUT_TOKENS = 2500
 
 
 class ExtractionConfidenceError(RuntimeError):
@@ -100,6 +103,10 @@ def _invoke(
         messages=messages,
         response_format=response_format,
         temperature=0.0,
+        # Our schemas need a few hundred tokens. Without a cap, providers reserve
+        # the model's maximum for every parallel request and run out of budget.
+        max_tokens=MAX_OUTPUT_TOKENS,
+        **privacy_options(),
     )
     return completion.choices[0].message.parsed
 
@@ -149,7 +156,7 @@ def safe_parse(
     if secondary_client is None and os.environ.get(_DUAL_EXTRACT_ENV) == "true":
         secondary_client = primary_client
         secondary_model = secondary_model or os.environ.get(
-            "QUADTAX_SECONDARY_MODEL", "gpt-4o-mini"
+            "QUADTAX_SECONDARY_MODEL", SECONDARY_MODEL
         )
 
     if secondary_client is None or secondary_model is None:

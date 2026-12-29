@@ -7,16 +7,14 @@ It reads year-keyed bracket tables from ``src/database/tax_year/<year>/`` via
 
 Backward compatibility:
     Callers that omit ``tax_year`` and ``filing_status`` will get TY2025 single
-    filer brackets — the same data the year-keyed JSON files now hold. Phase 2
-    of the production-readiness plan migrates monetary values to
-    :class:`decimal.Decimal`; for now float-with-explicit-round matches IRS
-    rounding ("nearest whole dollar").
+    filer brackets — the same data the year-keyed JSON files now hold.
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Dict, List, Optional, Union
 
 from src.database.tax_year import (
@@ -27,6 +25,35 @@ from src.database.tax_year import (
 
 DEFAULT_TAX_YEAR = 2025
 DEFAULT_FILING_STATUS: FilingStatus = "single"
+
+# Form 1040-NR line 16: the IRS Tax Table is mandatory below this amount.
+TAX_TABLE_LIMIT = Decimal("100000")
+
+
+def round_dollar(value: Union[float, Decimal]) -> Decimal:
+    """Round to whole dollars half-UP, as IRS and NY instructions require.
+
+    Python's built-in ``round`` is half-to-even, which would turn $302.50 into
+    $302 where the printed table says $303.
+    """
+    return Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+
+
+def irs_tax_table_income(taxable_income: Union[float, Decimal]) -> Decimal:
+    """Return the row midpoint the IRS Tax Table uses for ``taxable_income``.
+
+    Rows are $25 wide below $3,000 (with three short rows at the start) and
+    $50 wide up to $100,000; each row's tax is computed at its midpoint.
+    """
+    income = Decimal(str(taxable_income))
+    if income < 5:
+        return Decimal(0)
+    if income < 15:
+        return Decimal(10)
+    if income < 25:
+        return Decimal(20)
+    width = Decimal(25) if income < 3000 else Decimal(50)
+    return (income // width) * width + width / 2
 
 
 class TaxCalculator:
@@ -79,7 +106,7 @@ class TaxCalculator:
         fdap_taxable_income: float,
         fdap_rate: float,
     ) -> Dict[str, float]:
-        """Apply graduated brackets to ECI and a flat rate to FDAP.
+        """Tax ECI with the IRS Tax Table (or rate schedule) and FDAP at a flat rate.
 
         Args:
             eci_taxable_income: Net ECI after deductions and treaty exemptions.
@@ -91,36 +118,43 @@ class TaxCalculator:
             and ``total_tax_liability``, each rounded to the nearest whole
             dollar per IRS practice.
         """
-        fdap_tax = fdap_taxable_income * fdap_rate
+        fdap_tax = Decimal(str(fdap_taxable_income)) * Decimal(str(fdap_rate))
 
-        eci_tax = 0.0
-        remaining_income = float(eci_taxable_income)
-        previous_bracket_up_to = 0.0
+        eci = Decimal(str(eci_taxable_income))
+        if eci < TAX_TABLE_LIMIT:
+            eci = irs_tax_table_income(eci)
+        eci_tax = self._graduated_tax(eci)
 
-        for bracket in self.brackets:
-            if remaining_income <= 0:
-                break
-
-            up_to = bracket.get("up_to")
-            rate = float(bracket["rate"])
-
-            if up_to is not None:
-                bracket_size = float(up_to) - previous_bracket_up_to
-                chunk = min(remaining_income, bracket_size)
-            else:
-                chunk = remaining_income
-
-            eci_tax += chunk * rate
-            remaining_income -= chunk
-
-            if up_to is not None:
-                previous_bracket_up_to = float(up_to)
-
-        eci_tax_rounded = float(round(eci_tax))
-        fdap_tax_rounded = float(round(fdap_tax))
+        eci_tax_rounded = float(round_dollar(eci_tax))
+        fdap_tax_rounded = float(round_dollar(fdap_tax))
 
         return {
             "eci_tax_liability": eci_tax_rounded,
             "fdap_tax_liability": fdap_tax_rounded,
             "total_tax_liability": eci_tax_rounded + fdap_tax_rounded,
         }
+
+    def _graduated_tax(self, income: Decimal) -> Decimal:
+        """Apply the bracket schedule to ``income`` exactly (no rounding)."""
+        eci_tax = Decimal(0)
+        remaining_income = income
+        previous_bracket_up_to = Decimal(0)
+
+        for bracket in self.brackets:
+            if remaining_income <= 0:
+                break
+
+            up_to = bracket.get("up_to")
+            rate = Decimal(str(bracket["rate"]))
+
+            if up_to is None:
+                chunk = remaining_income
+            else:
+                bracket_size = Decimal(str(up_to)) - previous_bracket_up_to
+                chunk = min(remaining_income, bracket_size)
+                previous_bracket_up_to = Decimal(str(up_to))
+
+            eci_tax += chunk * rate
+            remaining_income -= chunk
+
+        return eci_tax

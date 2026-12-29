@@ -14,10 +14,34 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Extract Documents
-         * @description Extract structured fields from uploaded tax documents using OCR + LLM.
+         * Read Document
+         * @description Read one document. The client sends files in parallel, one request each.
+         *
+         *     A plain ``def`` on purpose: FastAPI runs it in a worker thread, so a slow model
+         *     call never blocks the event loop for other users. The upload is processed in
+         *     memory and never written to disk.
          */
-        post: operations["extract_documents_api_v1_ocr_post"];
+        post: operations["read_document_api_v1_ocr_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Draft
+         * @description Merge the documents, prefill the intake and list what is still missing.
+         */
+        post: operations["draft_api_v1_draft_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -31,7 +55,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Healthz */
+        /**
+         * Healthz
+         * @description Liveness/readiness probe. Deliberately NOT rate-limited.
+         *
+         *     Returns 200 with ``{"status": "ok", "checks": {...}}`` only when every
+         *     check passes; otherwise 503 with ``{"status": "degraded", "checks": {...}}``
+         *     so callers/orchestrators can see exactly which precondition failed.
+         */
         get: operations["healthz_api_v1_healthz_get"];
         put?: never;
         post?: never;
@@ -52,7 +83,7 @@ export interface paths {
         put?: never;
         /**
          * Submit
-         * @description Run the full L1-L9 pipeline against a typed intake payload.
+         * @description Compute the return and generate the forms. No LLM is involved.
          */
         post: operations["submit_api_v1_submit_post"];
         delete?: never;
@@ -61,7 +92,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/packet": {
+    "/api/v1/filings/{filing_id}/packets/{packet}": {
         parameters: {
             query?: never;
             header?: never;
@@ -70,18 +101,34 @@ export interface paths {
         };
         /**
          * Download Packet
-         * @description Serve a generated packet file. Only allows files under outputs/ directory.
-         *
-         *     Uses ``os.path.commonpath`` rather than ``str.startswith`` — a naive
-         *     string-prefix check would wrongly admit a sibling directory such as
-         *     ``outputs_evil/`` because the *string* ``"outputs_evil"`` starts with
-         *     ``"outputs"``, even though it is not a descendant of the outputs
-         *     directory on the filesystem.
+         * @description Download one packet. The id is random, so it cannot be guessed or enumerated.
          */
-        get: operations["download_packet_api_v1_packet_get"];
+        get: operations["download_packet_api_v1_filings__filing_id__packets__packet__get"];
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/filings/{filing_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Erase Filing
+         * @description GDPR Art. 17: erase the forms, packets and audit trail of one filing.
+         *
+         *     Idempotent: erasing a filing that is already gone also returns 204.
+         */
+        delete: operations["erase_filing_api_v1_filings__filing_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -91,88 +138,258 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** Body_extract_documents_api_v1_ocr_post */
-        Body_extract_documents_api_v1_ocr_post: {
+        /** Body_read_document_api_v1_ocr_post */
+        Body_read_document_api_v1_ocr_post: {
+            /**
+             * File
+             * Format: binary
+             * @description PDF, JPEG, PNG or WebP. Its type is detected.
+             */
+            file: string;
             /**
              * Tax Year
              * @default 2025
              */
             tax_year: number;
-            /** I94 File */
-            i94_file?: string | null;
+        };
+        /** Choice */
+        Choice: {
+            /** Label */
+            label: string;
             /**
-             * W2 Files
-             * @default []
+             * Hint
+             * @default
              */
-            w2_files: string[];
+            hint: string;
             /**
-             * Form 1042S Files
-             * @default []
+             * Sets
+             * @description Intake paths this answer writes.
              */
-            form_1042s_files: string[];
+            sets: {
+                [key: string]: unknown;
+            };
+        };
+        /** Draft */
+        Draft: {
+            documents: components["schemas"]["OcrResult"];
+            intake: components["schemas"]["IntakePayload"];
+            /** Fields */
+            fields: components["schemas"]["DraftField"][];
+            /** Statements */
+            statements: components["schemas"]["Statement"][];
+            /** Warnings */
+            warnings?: string[];
+        };
+        /**
+         * DraftField
+         * @description One editable value.
+         */
+        DraftField: {
             /**
-             * Form 1099 Files
-             * @default []
+             * Path
+             * @description Dotted path into IntakePayload, e.g. 'identity.last_name'.
              */
-            form_1099_files: string[];
+            path: string;
+            /** Label */
+            label: string;
+            /**
+             * Kind
+             * @default text
+             * @enum {string}
+             */
+            kind: "text" | "date" | "country" | "state" | "tin" | "year" | "number" | "yesno" | "choice" | "travel";
+            /** Group */
+            group: string;
+            /** Value */
+            value?: unknown;
+            /**
+             * Source
+             * @description Document it was read from; empty = not found.
+             * @default
+             */
+            source: string;
+            /**
+             * Required
+             * @default false
+             */
+            required: boolean;
+            /**
+             * Needs Answer
+             * @description True when no document settles this: ask it before anything else.
+             * @default false
+             */
+            needs_answer: boolean;
+            /**
+             * Show If
+             * @description Only relevant when every path here holds one of the listed values.
+             */
+            show_if?: {
+                [key: string]: unknown[];
+            };
+            /**
+             * Help
+             * @default
+             */
+            help: string;
+            /** Choices */
+            choices?: components["schemas"]["Choice"][];
+        };
+        /** DraftRequest */
+        DraftRequest: {
+            /**
+             * Documents
+             * @description One result per upload.
+             */
+            documents: components["schemas"]["OcrResult"][];
+            /**
+             * Tax Year
+             * @default 2025
+             */
+            tax_year: number;
+        };
+        /**
+         * FileReport
+         * @description What happened to one uploaded file.
+         */
+        FileReport: {
+            /** Filename */
+            filename: string;
+            /**
+             * Doc Type
+             * @default other
+             * @enum {string}
+             */
+            doc_type: "w2" | "1042s" | "1099" | "i94" | "passport" | "school" | "other";
+            /**
+             * Label
+             * @default
+             */
+            label: string;
+            /**
+             * Status
+             * @default ok
+             * @enum {string}
+             */
+            status: "ok" | "check" | "ignored" | "failed";
+            /** Messages */
+            messages?: string[];
         };
         /** Form1042SExtracted */
         Form1042SExtracted: {
             /**
              * Income Code
+             * @description Box 1
              * @default 0
              */
             income_code: number;
             /**
              * Gross Income
+             * @description Box 2
              * @default 0
              */
             gross_income: number;
             /**
-             * Exemption Rate
-             * @default 0
-             */
-            exemption_rate: number;
-            /**
-             * Exemption Code
-             * @default
-             */
-            exemption_code: string;
-            /**
-             * Fed Withheld
-             * @default 0
-             */
-            fed_withheld: number;
-            /**
              * Chapter Indicator
+             * @description 'Chapter indicator' in box 3: 3 or 4
              * @default 3
              */
             chapter_indicator: number;
             /**
+             * Exemption Code
+             * @description Box 3a (chapter 3 exemption code)
+             * @default
+             */
+            exemption_code: string;
+            /**
+             * Exemption Rate
+             * @description Box 3b (chapter 3 tax rate, e.g. 14.00)
+             * @default 0
+             */
+            exemption_rate: number;
+            /**
+             * Fed Withheld
+             * @description Box 7a
+             * @default 0
+             */
+            fed_withheld: number;
+            /**
+             * Total Withholding Credit
+             * @description Box 10
+             * @default 0
+             */
+            total_withholding_credit: number;
+            /**
+             * State Tax Withheld
+             * @description Box 17a
+             * @default 0
+             */
+            state_tax_withheld: number;
+            /**
+             * Withholding Agent Name
+             * @description Box 12d
+             * @default
+             */
+            withholding_agent_name: string;
+            /**
+             * Withholding Agent State
+             * @description State in the agent's address
+             * @default
+             */
+            withholding_agent_state: string;
+            /**
              * Recipient Name
+             * @description Box 13a
              * @default
              */
             recipient_name: string;
             /**
-             * Withholding Agent Name
+             * Recipient Country Code
+             * @description Box 13b, the two-letter code exactly as printed
              * @default
              */
-            withholding_agent_name: string;
+            recipient_country_code: string;
+            /**
+             * Recipient Address
+             * @description Box 13c
+             * @default
+             */
+            recipient_address: string;
+            /**
+             * Recipient City State Zip
+             * @description Box 13d
+             * @default
+             */
+            recipient_city_state_zip: string;
+            /**
+             * Recipient Us Tin
+             * @description Box 13e
+             * @default
+             */
+            recipient_us_tin: string;
+            /**
+             * Tax Year
+             * @description Calendar year printed on the form
+             * @default 0
+             */
+            tax_year: number;
         };
         /** Form1099Extracted */
         Form1099Extracted: {
             /**
              * Form Kind
+             * @description INT, DIV, B, MISC, NEC, G, R, K or other
              * @default
              */
             form_kind: string;
             /**
              * Gross Amount
+             * @description 1099-INT: box 1. 1099-DIV: box 1a plus box 2a. 1099-B: proceeds. 1099-MISC/NEC: the income boxes added up.
              * @default 0
              */
             gross_amount: number;
             /**
              * Fed Withholding
+             * @description Box 4
              * @default 0
              */
             fed_withholding: number;
@@ -181,6 +398,11 @@ export interface components {
              * @default
              */
             payer_name: string;
+            /**
+             * Tax Year
+             * @default 0
+             */
+            tax_year: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -189,6 +411,23 @@ export interface components {
         };
         /** I94Extracted */
         I94Extracted: {
+            /**
+             * Travel Events
+             * @description Every row of the travel history table; empty if there is no table
+             */
+            travel_events?: components["schemas"]["TravelEvent"][];
+            /**
+             * Latest Entry Date
+             * @description Most recent date of entry, YYYY-MM-DD
+             * @default
+             */
+            latest_entry_date: string;
+            /**
+             * Latest Class Of Admission
+             * @description e.g. F1
+             * @default
+             */
+            latest_class_of_admission: string;
             /**
              * Days Current Year
              * @default 0
@@ -204,27 +443,12 @@ export interface components {
              * @default 0
              */
             days_minus_2: number;
-            /**
-             * Latest Entry Date
-             * @default
-             */
-            latest_entry_date: string;
-            /**
-             * Latest Class Of Admission
-             * @default
-             */
-            latest_class_of_admission: string;
         };
         /**
          * IntakeBanking
          * @description Direct-deposit routing info for federal refunds.
          */
         IntakeBanking: {
-            /**
-             * Direct Deposit
-             * @default false
-             */
-            direct_deposit: boolean;
             /**
              * Routing Number
              * @description 9-digit routing number.
@@ -242,6 +466,32 @@ export interface components {
              * @enum {string}
              */
             account_type: "checking" | "savings" | "";
+        };
+        /**
+         * IntakeDeclarations
+         * @description Yes/No statements printed on Schedule OI and Form 8843. Null = not asked.
+         */
+        IntakeDeclarations: {
+            /** Ever Us Citizen */
+            ever_us_citizen?: boolean | null;
+            /** Ever Green Card Holder */
+            ever_green_card_holder?: boolean | null;
+            /** Applied For Green Card */
+            applied_for_green_card?: boolean | null;
+            /** Changed Visa Status */
+            changed_visa_status?: boolean | null;
+            /**
+             * Visa Change Details
+             * @default
+             */
+            visa_change_details: string;
+            /** Treaty Income Taxed Abroad */
+            treaty_income_taxed_abroad?: boolean | null;
+            /**
+             * Foreign Financial Account
+             * @description Form IT-203 item D1: any financial account outside the US.
+             */
+            foreign_financial_account?: boolean | null;
         };
         /**
          * IntakeElections
@@ -307,6 +557,11 @@ export interface components {
              */
             can_be_claimed_as_dependent: boolean;
             /**
+             * Charitable Cash Gifts
+             * @default 0
+             */
+            charitable_cash_gifts: number;
+            /**
              * Was Married On Last Day
              * @default false
              */
@@ -333,7 +588,7 @@ export interface components {
             filed_federal_extension: boolean;
             /**
              * Filed Previous Federal Return
-             * @description Schedule OI Item H — filed a 1040 in the prior tax year.
+             * @description Schedule OI Item I — filed a 1040 in the prior tax year.
              * @default false
              */
             filed_previous_federal_return: boolean;
@@ -438,6 +693,36 @@ export interface components {
              * @default
              */
             passport_country: string;
+            /**
+             * Country Of Birth
+             * @description ISO2 country code.
+             * @default
+             */
+            country_of_birth: string;
+            /**
+             * Sex
+             * @default
+             * @enum {string}
+             */
+            sex: "" | "M" | "F";
+            /**
+             * Passport Expiration
+             * @description ISO date (YYYY-MM-DD).
+             * @default
+             */
+            passport_expiration: string;
+            /**
+             * Visa Number
+             * @description Number printed in red on the visa.
+             * @default
+             */
+            visa_number: string;
+            /**
+             * Visa Expiration
+             * @description ISO date (YYYY-MM-DD).
+             * @default
+             */
+            visa_expiration: string;
             /**
              * Us Address Line1
              * @default
@@ -554,8 +839,13 @@ export interface components {
              */
             is_qualified_expense: boolean;
             /**
+             * Prior Months Treaty Claimed
+             * @description Months in earlier years this treaty benefit was claimed (Schedule OI L(1)(c)).
+             */
+            prior_months_treaty_claimed?: number | null;
+            /**
              * Prior Year Treaty Claim Total
-             * @description For Schedule OI Item L — prior-year treaty exempt amount.
+             * @description Display-only prior-year treaty exempt amount (Schedule OI's TY2025 Item L column (c) actually asks for a number of months, not a dollar figure — see TreatyState.prior_year_treaty_claim_total for detail; this value never reaches the AcroForm).
              * @default 0
              */
             prior_year_treaty_claim_total: number;
@@ -645,10 +935,12 @@ export interface components {
             banking?: components["schemas"]["IntakeBanking"];
             elections?: components["schemas"]["IntakeElections"];
             extras?: components["schemas"]["IntakeExtras"];
+            school?: components["schemas"]["IntakeSchool"];
+            declarations?: components["schemas"]["IntakeDeclarations"];
         };
         /**
          * IntakeResidency
-         * @description Residency / visa context. The OCR'd I-94 supplies the day counts.
+         * @description Residency / visa context.
          */
         IntakeResidency: {
             /**
@@ -672,6 +964,11 @@ export interface components {
              * @default 2024
              */
             first_us_arrival_year: number;
+            /**
+             * Travel
+             * @description US stays covering the tax year and the two years before it. When present, days are counted from these dates and no LLM is used.
+             */
+            travel?: components["schemas"]["IntakeStay"][];
             /**
              * Prior Us Visa History
              * @description ISO date strings or 'YYYY' for each prior visa entry. Used to compute the cumulative 5-year exempt window.
@@ -700,6 +997,71 @@ export interface components {
              */
             intended_departure_date?: string | null;
         };
+        /**
+         * IntakeSchool
+         * @description School or exchange program, as printed on the I-20 / DS-2019 (Form 8843).
+         */
+        IntakeSchool: {
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Address
+             * @description One line: street, city, state ZIP.
+             * @default
+             */
+            address: string;
+            /**
+             * Phone
+             * @default
+             */
+            phone: string;
+            /**
+             * Director Name
+             * @default
+             */
+            director_name: string;
+            /**
+             * Director Address
+             * @description Blank = same as the school's.
+             * @default
+             */
+            director_address: string;
+            /**
+             * Director Phone
+             * @default
+             */
+            director_phone: string;
+            /**
+             * Is Undergraduate
+             * @default false
+             */
+            is_undergraduate: boolean;
+            /**
+             * Length Of Stay
+             * @description Program length, e.g. '24 months'.
+             * @default
+             */
+            length_of_stay: string;
+        };
+        /**
+         * IntakeStay
+         * @description One stay in the US.
+         */
+        IntakeStay: {
+            /**
+             * Entry Date
+             * @description ISO date the filer entered the US.
+             */
+            entry_date: string;
+            /**
+             * Exit Date
+             * @description ISO date the filer left; null while still in the US.
+             */
+            exit_date?: string | null;
+        };
         /** OcrResult */
         OcrResult: {
             i94?: components["schemas"]["I94Extracted"] | null;
@@ -709,45 +1071,230 @@ export interface components {
             form_1042s?: components["schemas"]["Form1042SExtracted"][];
             /** Form 1099S */
             form_1099s?: components["schemas"]["Form1099Extracted"][];
+            passport?: components["schemas"]["PassportExtracted"] | null;
+            school?: components["schemas"]["SchoolExtracted"] | null;
+            /** Files */
+            files?: components["schemas"]["FileReport"][];
+        };
+        /**
+         * Packet
+         * @description One envelope: a PDF to download, print, sign and mail.
+         */
+        Packet: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "federal" | "ny" | "fica_843";
+            /** Title */
+            title: string;
+            /** Forms */
+            forms: string[];
+            /**
+             * Amount
+             * @description Positive = to pay; negative = refund.
+             */
+            amount: number;
+            /** Mailing Address */
+            mailing_address: {
+                [key: string]: string;
+            };
+            /** Checklist */
+            checklist: string[];
+        };
+        /** PassportExtracted */
+        PassportExtracted: {
+            /**
+             * Mrz Line 1
+             * @description First machine-readable line, starts with P<
+             * @default
+             */
+            mrz_line_1: string;
+            /**
+             * Mrz Line 2
+             * @description Second machine-readable line, 44 characters
+             * @default
+             */
+            mrz_line_2: string;
+            /**
+             * Last Name
+             * @default
+             */
+            last_name: string;
+            /**
+             * First Name
+             * @description All given names
+             * @default
+             */
+            first_name: string;
+            /**
+             * Passport Number
+             * @default
+             */
+            passport_number: string;
+            /**
+             * Nationality
+             * @default
+             */
+            nationality: string;
+            /**
+             * Issuing Country
+             * @default
+             */
+            issuing_country: string;
+            /**
+             * Date Of Birth
+             * @description YYYY-MM-DD
+             * @default
+             */
+            date_of_birth: string;
+            /**
+             * Sex
+             * @description M or F
+             * @default
+             */
+            sex: string;
+            /**
+             * Expiration Date
+             * @description YYYY-MM-DD
+             * @default
+             */
+            expiration_date: string;
+            /**
+             * Home Address
+             * @description Holder's home address if printed (some last pages show it)
+             * @default
+             */
+            home_address: string;
+            /**
+             * Mrz Verified
+             * @description Leave false
+             * @default false
+             */
+            mrz_verified: boolean;
+        };
+        /**
+         * SchoolExtracted
+         * @description Form I-20 or DS-2019.
+         */
+        SchoolExtracted: {
+            /**
+             * Form Type
+             * @description 'I-20' or 'DS-2019'
+             * @default
+             */
+            form_type: string;
+            /**
+             * School Name
+             * @default
+             */
+            school_name: string;
+            /**
+             * School Address
+             * @description One line: street, city, state ZIP
+             * @default
+             */
+            school_address: string;
+            /**
+             * School State
+             * @description Two-letter state code
+             * @default
+             */
+            school_state: string;
+            /**
+             * Official Name
+             * @description Designated school official, or responsible officer
+             * @default
+             */
+            official_name: string;
+            /**
+             * Official Phone
+             * @description Only if printed
+             * @default
+             */
+            official_phone: string;
+            /**
+             * Education Level
+             * @description I-20 education level
+             * @default
+             */
+            education_level: string;
+            /**
+             * Exchange Category
+             * @description DS-2019 item 4 category
+             * @default
+             */
+            exchange_category: string;
+            /**
+             * Major
+             * @default
+             */
+            major: string;
+            /**
+             * Program Start Date
+             * @description YYYY-MM-DD
+             * @default
+             */
+            program_start_date: string;
+            /**
+             * Program End Date
+             * @description YYYY-MM-DD
+             * @default
+             */
+            program_end_date: string;
+            /**
+             * Last Name
+             * @default
+             */
+            last_name: string;
+            /**
+             * First Name
+             * @default
+             */
+            first_name: string;
+            /**
+             * Date Of Birth
+             * @description YYYY-MM-DD
+             * @default
+             */
+            date_of_birth: string;
+            /**
+             * Country Of Citizenship
+             * @default
+             */
+            country_of_citizenship: string;
+        };
+        /**
+         * Statement
+         * @description A yes/no line on the forms that is "no" for almost everyone.
+         */
+        Statement: {
+            /** Path */
+            path: string;
+            /** Label */
+            label: string;
         };
         /**
          * SubmitRequest
-         * @description Inputs to ``POST /api/v1/submit``.
+         * @description Inputs to ``POST /api/v1/submit``: the reviewed draft.
          */
         SubmitRequest: {
             intake: components["schemas"]["IntakePayload"];
-            /**
-             * I94 Ocr Text
-             * @default
-             */
-            i94_ocr_text: string;
-            /** W2 Ocr Texts */
-            w2_ocr_texts?: string[];
-            /** Form 1042S Ocr Texts */
-            form_1042s_ocr_texts?: string[];
-            /**
-             * Output Dir
-             * @description Directory to write packets into.
-             * @default outputs
-             */
-            output_dir: string;
+            documents?: components["schemas"]["OcrResult"];
             /**
              * Force Assembly
-             * @description When True the engine bypasses the human-review gate. The caller is acknowledging every reason previously surfaced in ``requires_human_review``. Default False — first request returns the review list without producing forms.
+             * @description True once the filer has read and accepted every human-review reason.
              * @default false
              */
             force_assembly: boolean;
         };
-        /**
-         * TaxProcessResponse
-         * @description Top-level API response.
-         */
+        /** TaxProcessResponse */
         TaxProcessResponse: {
             /**
-             * Status
-             * @description 'success' or 'error'.
+             * Filing Id
+             * @description Random id; the key to download or erase this filing.
              */
-            status: string;
+            filing_id: string;
             /** Tax Year */
             tax_year: number;
             /**
@@ -757,43 +1304,55 @@ export interface components {
             federal_refund_or_owed: number;
             /**
              * Ny Refund Or Owed
-             * @description NY positive = owes NY DTF; negative = NY refund.
+             * @description Positive = owes New York; negative = refund.
              * @default 0
              */
             ny_refund_or_owed: number;
             /**
              * Fica Refund Amount
-             * @description Total Form 843 FICA refund amount (Ssec + Medicare).
+             * @description Social Security + Medicare tax claimed back on Form 843.
              * @default 0
              */
             fica_refund_amount: number;
-            /** Forms Required */
-            forms_required?: string[];
-            /** Completed Layers */
-            completed_layers?: string[];
+            /** Packets */
+            packets: components["schemas"]["Packet"][];
             /**
-             * Generated Form Outputs
-             * @description Paths to per-form filled PDFs or field-map JSONs.
+             * Notices
+             * @description Things to know or do by hand; none block filing.
              */
-            generated_form_outputs?: string[];
-            /** Federal Packet Path */
-            federal_packet_path?: string | null;
-            /** Ny Packet Path */
-            ny_packet_path?: string | null;
-            /** Fica Packet Path */
-            fica_packet_path?: string | null;
+            notices?: string[];
             /**
              * Requires Human Review
-             * @description Reasons a CPA must review the return before filing. Non-empty when a validator or LLM confidence check flagged something. Pass force_assembly=True on a subsequent call to override after review.
+             * @description Reasons that were overridden with force_assembly.
              */
             requires_human_review?: string[];
             /**
              * Narrative Sections
-             * @description Plain-English narrative sections keyed by section title. Each value is a human-readable explanation of that portion of the return. Empty dict when narrative generation is not available.
+             * @description Plain-English explanation, keyed by section title.
              */
             narrative_sections?: {
-                [key: string]: unknown;
+                [key: string]: string;
             };
+            /**
+             * Expires In Hours
+             * @description The files are deleted after this time.
+             */
+            expires_in_hours: number;
+        };
+        /** TravelEvent */
+        TravelEvent: {
+            /**
+             * Date
+             * @description YYYY-MM-DD
+             * @default
+             */
+            date: string;
+            /**
+             * Kind
+             * @description 'arrival' or 'departure'
+             * @default
+             */
+            kind: string;
         };
         /** ValidationError */
         ValidationError: {
@@ -841,6 +1400,17 @@ export interface components {
              */
             box_6_medicare_withheld: number;
             /**
+             * Box 15 State
+             * @description Two-letter state code in box 15
+             * @default
+             */
+            box_15_state: string;
+            /**
+             * Box 16 State Wages
+             * @default 0
+             */
+            box_16_state_wages: number;
+            /**
              * Box 17 State Income Tax
              * @default 0
              */
@@ -873,6 +1443,18 @@ export interface components {
              */
             employer_ein: string;
             /**
+             * Employer Address
+             * @description Employer address from box c, one line: street, city, state ZIP
+             * @default
+             */
+            employer_address: string;
+            /**
+             * Employer State
+             * @description State code in the employer's address
+             * @default
+             */
+            employer_state: string;
+            /**
              * Employee Name
              * @description Employee first+last from box e
              * @default
@@ -884,6 +1466,33 @@ export interface components {
              * @default
              */
             employee_ssn_or_itin: string;
+            /**
+             * Employee Address
+             * @description Street address from box f
+             * @default
+             */
+            employee_address: string;
+            /**
+             * Employee Apt
+             * @description Apartment/unit from box f
+             * @default
+             */
+            employee_apt: string;
+            /**
+             * Employee City
+             * @default
+             */
+            employee_city: string;
+            /**
+             * Employee State
+             * @default
+             */
+            employee_state: string;
+            /**
+             * Employee Zip
+             * @default
+             */
+            employee_zip: string;
             /**
              * Tax Year
              * @description Tax year on the W-2
@@ -900,16 +1509,16 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    extract_documents_api_v1_ocr_post: {
+    read_document_api_v1_ocr_post: {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: {
+        requestBody: {
             content: {
-                "multipart/form-data": components["schemas"]["Body_extract_documents_api_v1_ocr_post"];
+                "multipart/form-data": components["schemas"]["Body_read_document_api_v1_ocr_post"];
             };
         };
         responses: {
@@ -920,6 +1529,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OcrResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    draft_api_v1_draft_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Draft"];
                 };
             };
             /** @description Validation Error */
@@ -948,9 +1590,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": unknown;
                 };
             };
         };
@@ -988,13 +1628,14 @@ export interface operations {
             };
         };
     };
-    download_packet_api_v1_packet_get: {
+    download_packet_api_v1_filings__filing_id__packets__packet__get: {
         parameters: {
-            query: {
-                path: string;
-            };
+            query?: never;
             header?: never;
-            path?: never;
+            path: {
+                filing_id: string;
+                packet: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -1004,9 +1645,36 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
                 };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    erase_filing_api_v1_filings__filing_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                filing_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

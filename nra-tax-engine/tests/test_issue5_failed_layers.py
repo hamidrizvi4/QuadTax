@@ -7,9 +7,8 @@ Test that:
 3. Failed layers are properly removed when layer succeeds
 """
 
-import pytest
-from unittest.mock import MagicMock, patch
-from src.orchestrator.engine import TaxEngine, ExtractionConfidenceError
+from unittest.mock import MagicMock
+from src.orchestrator.engine import TaxEngine
 from src.orchestrator.state import ReturnStateObject
 from src.agents._llm_safety import ExtractionConfidenceError as LLMConfidenceError
 def test_extraction_confidence_error_tracks_failed_layer():
@@ -76,8 +75,11 @@ def test_multiple_failed_layers_handling():
     assert "L4" in result1.failed_layers
     assert result1.treaty.is_eligible == False
 
-    # Reset state for L6 test
+    # Fresh state whose executor succeeds with an eligible treaty
     state2 = ReturnStateObject()
+    state2.treaty.is_eligible = True
+    state2.treaty.country = "CN"
+    state2.treaty.article_number = "20(c)"
     mock_executor2 = MagicMock(return_value=state2)
 
     result2 = engine._run_layer(
@@ -91,5 +93,5 @@ def test_multiple_failed_layers_handling():
     # L4 should be in completed, not failed
     assert "L4" in result2.completed_layers
     assert "L4" not in result2.failed_layers
-    # Treaty should be eligible again
+    # A successful layer must leave the treaty result untouched
     assert result2.treaty.is_eligible == True

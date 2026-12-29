@@ -27,9 +27,11 @@ from src.agents.l7_credits import CreditsAgent
 from src.agents.l8_fica import FicaAgent
 from src.agents.l9_ny import NYAgent
 from src.assembly.form_populator import FormPopulator
+from src.database.tax_year import load_year, supported_years
 from src.functions import estimated_tax_penalty as etp_module
 from src.functions import itin_eligibility as itin_module
 from src.functions.amt_calculator import AMTCalculator
+from src.intake.document_extractor import OcrResult
 from src.orchestrator import validators as validators_module
 from src.orchestrator.audit import record as audit_record
 from src.orchestrator.state import ReturnStateObject
@@ -37,6 +39,28 @@ from src.orchestrator.state import ReturnStateObject
 
 class OrchestrationError(RuntimeError):
     """Raised when a layer's dependencies are not satisfied."""
+
+
+class UnsupportedTaxYearError(OrchestrationError):
+    """Raised when the filer's requested tax year has no vendored data yet.
+
+    Distinct from the base :class:`OrchestrationError` (a real orchestration
+    bug) so callers, notably the API layer, can surface a clean, actionable
+    4xx response — "this tax year isn't supported yet, here's what is" —
+    instead of letting the underlying :class:`FileNotFoundError` from
+    :func:`src.database.tax_year.load_year` propagate untranslated into an
+    opaque 500 deep inside a later layer (L6/L8 are the first layers that
+    actually touch year-keyed data).
+    """
+
+    def __init__(self, tax_year: int, available_years: List[int]):
+        self.tax_year = tax_year
+        self.available_years = list(available_years)
+        available = ", ".join(str(y) for y in self.available_years) or "none"
+        super().__init__(
+            f"Tax year {tax_year} is not yet supported by this engine. "
+            f"Supported tax year(s): {available}."
+        )
 
 
 class HumanReviewRequiredError(OrchestrationError):
@@ -69,8 +93,10 @@ LAYER_DEPENDENCIES: Dict[str, List[str]] = {
 
 # Layers that must be present in ``completed_layers`` before the engine will
 # advance to assembly. L4/L9 are treated as satisfied either by completing
-# ("L4"/"L9") or by an explicit skip ("L4_Skipped"/"L9_Skipped").
-REQUIRED_LAYERS_FOR_ASSEMBLY: List[str] = ["L1", "L3", "L4", "L4_Skipped", "L6", "L7", "L8", "L9", "L9_Skipped"]
+# ("L4"/"L9") or by an explicit skip ("L4_Skipped"/"L9_Skipped"). Every entry
+# here is required, so the "_Skipped" markers must NOT be listed: the gate in
+# run_full_pipeline maps them onto "L4"/"L9".
+REQUIRED_LAYERS_FOR_ASSEMBLY: List[str] = ["L1", "L3", "L4", "L6", "L7", "L8", "L9"]
 
 # Track failed layers to detect silent failures
 FAILED_LAYERS_FOR_REVIEW: List[str] = ["L4", "L9", "L6", "L7", "L8"]
@@ -220,7 +246,7 @@ class TaxEngine:
         if itin_result.needs_w7 and "W-7" not in state.forms_required:
             state.forms_required.append("W-7")
 
-        # Estimated tax penalty — surface Form 2210 attachment if no safe harbor.
+        # Estimated tax penalty.
         wh_report = state.withholding_report or {}
         estimated_paid = float(wh_report.get("federal_estimated_payments", 0.0))
         penalty_result = etp_module.evaluate(
@@ -230,8 +256,27 @@ class TaxEngine:
             tax_year=state.tax_year,
         )
         state.estimated_tax_penalty = penalty_result.to_dict_floats()
-        if penalty_result.must_attach_form_2210 and "2210" not in state.forms_required:
-            state.forms_required.append("2210")
+        # Form 2210, page 1: with no box in Part II checked, "Don't file Form 2210.
+        # You aren't required to figure your penalty because the IRS will figure it
+        # and send you a bill." So it is announced, never added to line 37.
+        if penalty_result.penalty_amount > 0:
+            state.notices.append(
+                "Too little tax was withheld during the year. The IRS may send you a bill of up "
+                f"to about ${penalty_result.penalty_amount:,.0f} for this. There is nothing to "
+                "file or pay for it now."
+            )
+        state.tax.refund_or_owed += float(amt.amt_owed)  # Schedule 2
+
+    @staticmethod
+    def _add_filing_notices(state: ReturnStateObject) -> None:
+        """Steps the filer must do by hand because a form is not vendored."""
+        if state.tax.line_8_scholarship > 0:
+            amount = f"{state.tax.line_8_scholarship:,.0f}"
+            state.notices.append(
+                "Add Schedule 1 (Form 1040) by hand: QuadTax does not have this form yet. "
+                f"Write your name and SSN/ITIN, enter {amount} on lines 8r, 9 and 10, and place "
+                "it right behind Form 1040-NR. Your 1040-NR line 8 already includes it."
+            )
 
     def run_full_pipeline(
         self,
@@ -240,6 +285,8 @@ class TaxEngine:
         form_1042s_ocr_texts: List[str],
         mcq_answers: Dict[str, Any],
         initial_state: ReturnStateObject | None = None,
+        documents: OcrResult | None = None,
+        output_dir: str = "outputs",
     ) -> Tuple[List[str], ReturnStateObject]:
         """Execute the continuous tax generation DAG from OCR to generated forms.
 
@@ -254,6 +301,10 @@ class TaxEngine:
                 yields more accurate W-7 / AMT detection. When omitted, the
                 engine constructs a fresh state and the identity is empty
                 until the API re-seeds it after the call.
+            documents: Extracted documents the filer already reviewed. Income
+                is taken from here without another LLM call.
+            output_dir: Where the generated forms go. Must be private to this
+                filing: forms carry SSNs.
 
         Returns:
             Tuple of ``(generated_pdf_paths, final_state)``.
@@ -262,6 +313,20 @@ class TaxEngine:
         state.tax_year = mcq_answers["tax_year"]
 
         tax_year = mcq_answers["tax_year"]
+
+        # Fail fast on an unsupported tax year, before spending any LLM calls
+        # on L1/L3/L4. Every year-keyed calculator downstream (TaxCalculator,
+        # FicaCalculator, AMTCalculator, NYTaxCalculator, TreatyEvaluator) all
+        # load the same per-year directory, so checking it once here catches
+        # exactly the same condition they would hit deeper in the DAG —
+        # just before any partial, wasted work happens and with a clear,
+        # well-typed exception instead of a bare FileNotFoundError surfacing
+        # from whichever layer happens to touch it first.
+        try:
+            load_year(tax_year)
+        except FileNotFoundError as exc:
+            raise UnsupportedTaxYearError(tax_year, supported_years()) from exc
+
         visa_type = mcq_answers["visa_type"]
         first_us_arrival_year = mcq_answers["first_us_arrival_year"]
         tax_residence_country = mcq_answers["tax_residence_country"]
@@ -299,6 +364,7 @@ class TaxEngine:
                 requires_services=requires_services,
                 is_qualified_expense=is_qualified_expense,
                 current_state=state,
+                documents=documents,
             ),
         )
 
@@ -366,6 +432,7 @@ class TaxEngine:
 
         # Phase 3 post-tax computations: AMT, ITIN, estimated-tax penalty.
         self._compute_phase3_addons(state)
+        self._add_filing_notices(state)
 
         # Human-in-loop gate. Any populated reason blocks assembly until the
         # API caller passes ``force_assembly=True``.
@@ -389,7 +456,7 @@ class TaxEngine:
         state.ready_for_assembly = True
 
         # L9 — Assembly
-        populator = FormPopulator(tax_year=state.tax_year)
+        populator = FormPopulator(tax_year=state.tax_year, outputs_dir=output_dir)
         generated_paths = populator.generate_filing_package(current_state=state)
 
         return generated_paths, state

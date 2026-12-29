@@ -22,10 +22,10 @@
       "country": "USA"
     },
     "form_843_fica_refund": {
-      "_note": "Form 843 for FICA refund mails separately from 1040-NR per IRS instructions. Address depends on the IRS center that processes the employer's quarterly returns; default to Cincinnati for FICA refund claims.",
+      "_note": "Form 843 for FICA refund mails separately from 1040-NR per IRS instructions. Pub. 519 gives this address for students claiming social security / Medicare tax withheld in error.",
       "addressee": "Department of the Treasury",
       "line2": "Internal Revenue Service Center",
-      "city_state_zip": "Cincinnati, OH 45999-0038",
+      "city_state_zip": "Ogden, UT 84201-0038",
       "country": "USA"
     },
     "form_w7_itin_application": {

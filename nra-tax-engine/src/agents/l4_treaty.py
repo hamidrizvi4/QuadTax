@@ -13,6 +13,13 @@ The agent has two responsibilities:
 
 The agent does NOT decide which articles apply, which year caps bite, or
 what amounts are exempt — those are deterministic.
+
+The LLM is only a fallback. Which treaty category applies follows directly from
+facts the engine already holds — scholarship vs. compensation dollars from L3 and
+the filer's visa category — so when no free-text description is supplied (the
+normal document-driven flow) no LLM call is made at all. Both kinds of income are
+always evaluated: a Chinese PhD student with a fellowship AND campus wages gets
+Article 20(b) on the first and 20(c) on the second.
 """
 
 from __future__ import annotations
@@ -21,13 +28,22 @@ from typing import TYPE_CHECKING, Any, Dict, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from src.agents._llm_cache import LLMExtractionCache
 from src.agents._llm_safety import safe_parse
+from src.functions.code_mapper import FJMQ_VISAS
 from src.functions.treaty_evaluator import TreatyEvaluator
 from src.functions.treaty_schema import AppliedTreatyBenefit, TreatyCategory
 from src.llm_config import PRIMARY_MODEL, SECONDARY_MODEL, get_openai_client
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
+
+
+# Process-lifetime cache for income-description -> treaty-category
+# classification. The classifier prompt is static and the result depends
+# only on the filer's free-text income description, so that text alone is
+# the deterministic key.
+_treaty_classification_cache = LLMExtractionCache()
 
 
 # Category enum exposed to the LLM. Mirrors :data:`TreatyCategory` minus the
@@ -65,10 +81,7 @@ class TreatyAgent:
     """LLM-powered classifier + deterministic treaty applicator."""
 
     def __init__(self, llm_client: Any = None, secondary_llm_client: Any = None):
-        if llm_client is None:
-            self.llm_client = get_openai_client()
-        else:
-            self.llm_client = llm_client
+        self.llm_client = llm_client
         self.secondary_llm_client = secondary_llm_client
 
     # ------------------------------------------------------------------
@@ -85,73 +98,81 @@ class TreatyAgent:
             "Use 'foreign_source_remittance' when the income comes from outside the US. "
             "Return 'none' if no treaty category fits."
         )
-        result = safe_parse(
-            primary_client=self.llm_client,
-            primary_model=PRIMARY_MODEL,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": f"Income description:\n{income_description}"},
-            ],
-            response_format=TreatyCategoryMapping,
-            secondary_client=self.secondary_llm_client,
-            secondary_model=SECONDARY_MODEL if self.secondary_llm_client else None,
-        )
-        return result.mapped_category
+        cache_key = _treaty_classification_cache.make_key(income_description)
+
+        def _call() -> LLMTreatyCategory:
+            result = safe_parse(
+                primary_client=self.llm_client or get_openai_client(),
+                primary_model=PRIMARY_MODEL,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": f"Income description:\n{income_description}"},
+                ],
+                response_format=TreatyCategoryMapping,
+                secondary_client=self.secondary_llm_client,
+                secondary_model=SECONDARY_MODEL if self.secondary_llm_client else None,
+            )
+            return result.mapped_category
+
+        return _treaty_classification_cache.get_or_call(cache_key, _call)
 
     # ------------------------------------------------------------------
     # State mutation
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _category_from_visa(state: "ReturnStateObject") -> LLMTreatyCategory:
+        """Treaty category for the filer's compensation, from their visa alone."""
+        subtype = state.residency.visa_subtype
+        if subtype == "teacher_researcher":
+            return "teaching_research"
+        if subtype == "trainee":
+            return "apprentice_trainee"
+        if _visa(state) in FJMQ_VISAS:
+            return "student_personal_services"
+        return "none"
+
+    @staticmethod
     def _gross_by_category(
-        self,
-        primary_category: LLMTreatyCategory,
-        current_state: "ReturnStateObject",
+        compensation_category: LLMTreatyCategory,
+        iso2: str,
+        state: "ReturnStateObject",
     ) -> Dict[TreatyCategory, float]:
-        """Build the per-category gross-income dict the evaluator consumes.
+        """Split the filer's income into the per-category gross the evaluator needs."""
+        income = state.income
+        scholarship = float(income.scholarship_eci_total)
+        compensation = max(0.0, float(income.eci_taxable_total) - scholarship)
 
-        The L4 agent maps the LLM's primary category to the matching gross
-        bucket on ``IncomeState``. ECI buckets are used for compensation-type
-        categories (student wages, teaching/research); FDAP for scholarship.
-        """
         gross: Dict[TreatyCategory, float] = {}
-        income = current_state.income
+        if scholarship > 0:
+            gross["scholarship_fellowship"] = scholarship
+        elif compensation_category == "scholarship_fellowship":
+            gross["scholarship_fellowship"] = float(income.fdap_taxable_total)
 
-        if primary_category == "student_personal_services":
-            gross["student_personal_services"] = income.eci_taxable_total
-        elif primary_category == "teaching_research":
-            gross["teaching_research"] = income.eci_taxable_total
-        elif primary_category in {"independent_personal_services", "dependent_personal_services"}:
-            gross[primary_category] = income.eci_taxable_total  # type: ignore[index]
-        elif primary_category == "scholarship_fellowship":
-            # Scholarship is typically routed to FDAP unless services are required.
-            gross["scholarship_fellowship"] = (
-                income.fdap_taxable_total + income.exempt_scholarship_total
-            )
-        elif primary_category == "foreign_source_remittance":
-            gross["foreign_source_remittance"] = (
-                income.eci_taxable_total + income.fdap_taxable_total
-            )
-        elif primary_category == "apprentice_trainee":
-            gross["apprentice_trainee"] = income.eci_taxable_total
+        if compensation_category == "foreign_source_remittance":
+            gross["foreign_source_remittance"] = compensation + float(income.fdap_taxable_total)
+        elif compensation_category not in {"none", "scholarship_fellowship"}:
+            gross[compensation_category] = compensation  # type: ignore[index]
+
+        # India Art. 21(2) is a deduction against ALL effectively connected
+        # income, so a student with only a taxable scholarship qualifies too.
+        if iso2 == "IN" and _visa(state) in FJMQ_VISAS and (
+            compensation_category in {"student_personal_services", "scholarship_fellowship"}
+        ):
+            gross["student_personal_services"] = float(income.eci_taxable_total)
         return gross
 
+    @staticmethod
     def _is_us_source_map(
-        self,
-        primary_category: LLMTreatyCategory,
+        gross: Dict[TreatyCategory, float],
     ) -> Dict[TreatyCategory, Optional[bool]]:
-        if primary_category == "foreign_source_remittance":
-            return {"foreign_source_remittance": False}
-        # Student wages / teaching from a US employer are US-source.
-        if primary_category in {
-            "student_personal_services",
-            "teaching_research",
-            "dependent_personal_services",
-            "independent_personal_services",
-            "apprentice_trainee",
-        }:
-            return {primary_category: True}  # type: ignore[dict-item]
-        # Scholarship source depends; leave unset so the evaluator does not filter.
-        return {}
+        """Everything on a W-2 or 1042-S is US-source; only remittances are not.
+
+        This matters for articles limited to foreign-source grants (India 21(1),
+        Germany 20(2), Pakistan XIII(1)): a scholarship reported on a 1042-S must
+        never be exempted by them.
+        """
+        return {category: category != "foreign_source_remittance" for category in gross}
 
     def process_treaties(
         self,
@@ -173,7 +194,7 @@ class TreatyAgent:
             unless an article carries the saving-clause exception (then the
             evaluator still runs).
         """
-        evaluator = TreatyEvaluator(tax_year=2025)
+        evaluator = TreatyEvaluator(tax_year=current_state.tax_year)
         iso2 = _resolve_country_to_iso2(tax_residence_country)
 
         # Resident aliens: only run the evaluator when the country has at least
@@ -192,22 +213,37 @@ class TreatyAgent:
             current_state.mark_layer_complete("L4_Skipped")
             return current_state
 
-        primary_category = self._classify_income_description(income_description)
-        if primary_category == "none":
+        if income_description.strip():
+            category = self._classify_income_description(income_description)
+        else:
+            category = self._category_from_visa(current_state)
+
+        gross_by_category = self._gross_by_category(category, iso2, current_state)
+        if not any(gross_by_category.values()):
             current_state.mark_layer_complete("L4")
             return current_state
 
-        gross_by_category = self._gross_by_category(primary_category, current_state)
-        is_us_source_by_category = self._is_us_source_map(primary_category)
-
         benefits = evaluator.evaluate(
             country=iso2,
-            visa_type=current_state.residency.exempt_visa_type or "F-1",
+            visa_type=_visa(current_state) or "F-1",
             residency_status=current_state.residency.status,
             years_since_arrival=current_state.residency.years_in_exempt_status,
             gross_by_category=gross_by_category,
-            is_us_source_by_category=is_us_source_by_category,
+            is_us_source_by_category=self._is_us_source_map(gross_by_category),
         )
+
+        doc = evaluator.country(iso2)
+        if (
+            category == "teaching_research"
+            and doc is not None
+            and not any(a.category == "teaching_research" for a in doc.articles)
+        ):
+            current_state.requires_human_review.append(
+                f"The US-{doc.country_name} treaty may make a professor's or researcher's pay "
+                "tax-free for a limited time, and QuadTax does not know that rule yet. Without it "
+                "the return could charge too much tax. Ask your payroll office or see IRS "
+                "Publication 901, Table 2."
+            )
 
         self._mutate_state(current_state, iso2, benefits)
         current_state.mark_layer_complete("L4")
@@ -250,6 +286,11 @@ class TreatyAgent:
 
         if any_8833 and "8833" not in state.forms_required:
             state.forms_required.append("8833")
+
+
+def _visa(state: "ReturnStateObject") -> str:
+    """The filer's real visa. L1 clears ``exempt_visa_type`` once the exempt window ends."""
+    return state.residency.visa_type or state.residency.exempt_visa_type or ""
 
 
 def _is_india_standard_deduction(benefit: AppliedTreatyBenefit) -> bool:

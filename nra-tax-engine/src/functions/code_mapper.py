@@ -1,76 +1,53 @@
 # DETERMINISTIC ZONE: NO LLM CALLS ALLOWED IN THIS FILE.
-"""Income Code Mapper — Routes 1042-S income to proper tax treatment.
+"""Income Code Mapper — routes each 1042-S entry to its tax treatment.
 
-Categorizes each 1042-S entry as ECI (graduated brackets) / FDAP
-(flat-rate) / EXCLUDED (not taxable) per IRS rules. Specifically:
+Codes follow the "Income Codes" list in the Form 1042-S instructions
+(Appendix A). Three outcomes:
 
-    * §117 qualified scholarships are EXCLUDED before any treaty applies.
-    * Code 36 (bank deposit interest) is EXCLUDED by statute.
-    * Codes the IRS designates as personal-services compensation route to ECI.
-    * Codes the IRS designates as passive income route to FDAP at the
-      statutory rate (treaty-reduced rate is applied later in L4/L6).
+    * ``ECI``      — graduated rates on Form 1040-NR. ``bucket`` says whether it
+      is ``compensation`` (line 1a) or ``scholarship`` (Schedule 1, line 8r).
+    * ``FDAP``     — flat 30% (or treaty rate) on Schedule NEC; ``bucket`` is
+      the Schedule NEC line group.
+    * ``EXCLUDED`` — not taxable, or handled separately.
 
-Reference: 2024 Instructions for Form 1042-S, Box 1 (Income Code).
+Why F/J/M/Q scholarships are ECI: IRC §871(c) treats the taxable part of a
+U.S.-source scholarship received by an F, J, M or Q nonimmigrant as effectively
+connected with a U.S. trade or business (Pub. 519, ch. 4). The familiar 14% is
+only the *withholding* rate under §1441(b); the actual tax uses graduated rates,
+and the 14% withheld is credited on line 25g.
 """
 
+from __future__ import annotations
+
 from typing import Any, Union
+
+FJMQ_VISAS = frozenset({"F-1", "J-1", "M-1", "Q-1"})
 
 
 class IncomeCodeMapper:
     """Maps 1042-S Box 1 income codes to ECI / FDAP / EXCLUDED routing."""
 
-    # Effectively Connected Income — taxed at graduated rates.
-    # 17 Independent personal services; 18 Dependent personal services;
-    # 19 Teaching/research compensation; 20 Studying & training; 29 Wages received
-    # by foreign government employee; 42 Earnings of artists/athletes.
-    ECI_CODES = frozenset({17, 18, 19, 20, 29, 42})
+    # Personal-services compensation, taxed at graduated rates.
+    # 17 independent services; 18 dependent services; 19 teaching;
+    # 20 studying and training; 42/43 artists and athletes (without/with CWA).
+    ECI_CODES = frozenset({17, 18, 19, 20, 42, 43})
 
-    # FDAP — flat statutory rate (typically 30%) unless reduced by treaty.
-    # Expanded for Phase 2 to cover the income types we see in the wild:
-    #   1 Interest paid by US obligors (other than bank deposits)
-    #   2 Interest on real-property mortgages
-    #   3 Interest on real property
-    #   6 Dividends paid by US corporations (general)
-    #   7 Dividends qualifying for direct dividend rate
-    #   8 Dividends paid by foreign corporations
-    #   10 Industrial royalties
-    #   11 Motion picture or TV copyright royalties
-    #   12 Other royalties (e.g., copyright, recording, publishing)
-    #   14 Real property income & natural resources royalties
-    #   15 Pensions, annuities, alimony / insurance premiums
-    #   22 Interest paid to controlling foreign corporations
-    #   24 Qualified investment entity (QIE) distributions of capital gains
-    #   25 Trust distributions subject to IRC §1445 withholding
-    #   27 Publicly traded partnership distributions subject to §1446
-    #   28 Gambling winnings
-    #   30 Original issue discount (OID)
-    #   31 Short-term OID
-    #   32 Notional principal contract income
-    #   33 Substitute payment - interest
-    #   34 Substitute payment - dividends
-    #   35 Substitute payment - other
-    #   37 Return of capital
-    #   38 Eligible deferred compensation items subject to IRC §877A
-    #   39 Distributions from a nongrantor trust subject to IRC §877A
-    #   40 Other dividend equivalents under IRC §871(m)
-    #   41 Guarantee of indebtedness
-    #   43 REMIC excess inclusions
-    #   44 Specified Federal procurement payments
-    #   45 Income previously reported under escrow procedures
-    #   50 Other income
-    #   51 Interest paid on certain actively traded or publicly offered securities
-    #   52 Dividends paid on certain actively traded or publicly offered securities
-    #   53 Substitute payments - dividends from certain actively traded or publicly offered securities
-    #   54 Substitute payments - interest from certain actively traded or publicly offered securities
-    FDAP_CODES = frozenset({
-        1, 2, 3, 6, 7, 8, 10, 11, 12, 14, 15,
-        22, 24, 25, 27, 28, 30, 31, 32, 33, 34, 35,
-        37, 38, 39, 40, 41, 43, 44, 45, 50, 51, 52, 53, 54,
-    })
+    INTEREST_CODES = frozenset({1, 2, 3, 4, 5, 30, 31, 33, 51, 54})
+    DIVIDEND_CODES = frozenset({6, 7, 8, 34, 36, 40, 52, 53, 56})
+    ROYALTY_CODES = frozenset({10, 11, 12, 13})
+    # 9 capital gains; 14 real property; 15 pensions; 23 other income; 24 QIE
+    # distributions; 25 trust distributions; 26 growing crops/timber; 27 PTP;
+    # 28 gambling; 32 notional principal; 35 other substitute payments;
+    # 38/39 §877A items; 41 guarantee of indebtedness; 44 federal procurement;
+    # 50 income previously reported under escrow; 55 life-insurance benefits.
+    OTHER_FDAP_CODES = frozenset(
+        {9, 14, 15, 23, 24, 25, 26, 27, 28, 32, 35, 38, 39, 41, 44, 50, 55}
+    )
+    FDAP_CODES = INTEREST_CODES | DIVIDEND_CODES | ROYALTY_CODES | OTHER_FDAP_CODES
 
-    # Statutorily excluded codes — never taxable to NRAs.
-    # 36 Bank deposit interest paid to NRA (IRC §871(i)(2)(A)).
-    EXCLUDED_CODES = frozenset({36})
+    # 29 deposit interest and 22 foreign-branch deposit interest are exempt
+    # under IRC §871(i)(2)(A); 37 is a return of the filer's own capital.
+    EXCLUDED_CODES = frozenset({22, 29, 37})
 
     def route_1042s_income(
         self,
@@ -78,20 +55,21 @@ class IncomeCodeMapper:
         gross_amount: float,
         requires_services: bool,
         is_qualified_expense: bool,
+        visa_type: str = "F-1",
     ) -> dict[str, Any]:
         """Route 1042-S gross income deterministically per IRS rules.
 
         Args:
-            income_code: 1042-S Box 1 two-digit integer code.
+            income_code: 1042-S box 1 two-digit income code.
             gross_amount: Box 2 gross income.
-            requires_services: True if the underlying grant required teaching,
-                research, or other services (MCQ-derived).
-            is_qualified_expense: True if the scholarship is for qualifying
-                tuition / fees only (§117).
+            requires_services: True if the grant required teaching, research,
+                or other services as a condition of receiving it.
+            is_qualified_expense: True if the scholarship only paid tuition,
+                required fees, books and supplies (§117).
+            visa_type: The filer's visa — decides ECI vs. FDAP for code 16.
 
         Returns:
-            Dict with ``category`` (ECI / FDAP / EXCLUDED), ``taxable_amount``,
-            and optionally ``statutory_rate`` for FDAP entries.
+            Dict with ``category``, ``bucket`` and ``taxable_amount``.
         """
         try:
             code = int(income_code)
@@ -99,30 +77,36 @@ class IncomeCodeMapper:
             raise ValueError(f"Invalid income code format: {income_code}") from exc
 
         if code in self.EXCLUDED_CODES:
-            return {"category": "EXCLUDED", "taxable_amount": 0.0}
+            return {"category": "EXCLUDED", "bucket": "excluded", "taxable_amount": 0.0}
 
-        # Code 16 scholarship/fellowship has the most nuanced branching.
         if code == 16:
-            # §117: qualified-tuition portion is statutorily excluded — always
-            # subtracted BEFORE any treaty is applied.
+            # §117 comes first: money spent on tuition is not income at all.
             if is_qualified_expense:
-                return {"category": "EXCLUDED", "taxable_amount": 0.0}
-
-            # If the grant required services, it's treated as compensation → ECI.
+                return {"category": "EXCLUDED", "bucket": "excluded", "taxable_amount": 0.0}
             if requires_services:
-                return {"category": "ECI", "taxable_amount": gross_amount}
-
-            # Otherwise it's FDAP — F/J/M/Q visa holders pay 14% (Sch NEC), not 30%.
-            return {
-                "category": "FDAP",
-                "taxable_amount": gross_amount,
-                "statutory_rate": 0.14,
-            }
+                return {
+                    "category": "ECI",
+                    "bucket": "compensation",
+                    "taxable_amount": gross_amount,
+                }
+            if visa_type in FJMQ_VISAS:
+                return {
+                    "category": "ECI",
+                    "bucket": "scholarship",
+                    "taxable_amount": gross_amount,
+                }
+            return {"category": "FDAP", "bucket": "other", "taxable_amount": gross_amount}
 
         if code in self.ECI_CODES:
-            return {"category": "ECI", "taxable_amount": gross_amount}
+            return {"category": "ECI", "bucket": "compensation", "taxable_amount": gross_amount}
 
-        if code in self.FDAP_CODES:
-            return {"category": "FDAP", "taxable_amount": gross_amount}
+        for codes, bucket in (
+            (self.DIVIDEND_CODES, "dividends"),
+            (self.INTEREST_CODES, "interest"),
+            (self.ROYALTY_CODES, "royalties"),
+            (self.OTHER_FDAP_CODES, "other"),
+        ):
+            if code in codes:
+                return {"category": "FDAP", "bucket": bucket, "taxable_amount": gross_amount}
 
         raise ValueError(f"Unknown or unsupported 1042-S income code: {code}")

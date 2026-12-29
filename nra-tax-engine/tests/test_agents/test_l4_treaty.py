@@ -41,7 +41,7 @@ class TestL4TreatyAgent:
         assert updated.treaty.article_number == "19"
         assert updated.treaty.exempt_amount_applied == 30000.0
         assert "L4" in updated.completed_layers
-        assert "8833" in updated.forms_required
+        assert "8833" not in updated.forms_required
 
     def test_china_student_wages_5k_cap(self):
         """Chinese F-1 in year 2 with $30k US wages — Art 20(c) caps at $5k."""
@@ -63,7 +63,7 @@ class TestL4TreatyAgent:
         assert updated.treaty.is_eligible is True
         assert updated.treaty.article_number == "20(c)"
         assert updated.treaty.exempt_amount_applied == 5000.0
-        assert updated.treaty.requires_form_8833 is True
+        assert updated.treaty.requires_form_8833 is False
 
     def test_unknown_country_skips(self):
         """An unrecognized country falls through to skip."""

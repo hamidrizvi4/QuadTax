@@ -69,17 +69,18 @@ def allocate(
     )
 
     # W-2 apportionment.
-    if employer_in_ny and total_work_days > 0:
+    # What counts is where the work was done, not where the employer is.
+    if total_work_days > 0:
         pct = max(0.0, min(1.0, ny_work_days / total_work_days))
         result.ny_source_pct = pct
         result.ny_source_wages = round(total_w2_wages * pct, 2)
-    elif employer_in_ny and total_work_days == 0:
+    elif employer_in_ny:
         # No work-day data — default to 100% NY-source (conservative for student
         # at a NY-located employer who didn't track days).
         result.ny_source_pct = 1.0
         result.ny_source_wages = total_w2_wages
     else:
-        # Employer outside NY → no NY-source wages.
+        # Employer outside NY and no NY work days reported → no NY-source wages.
         result.ny_source_pct = 0.0
         result.ny_source_wages = 0.0
 

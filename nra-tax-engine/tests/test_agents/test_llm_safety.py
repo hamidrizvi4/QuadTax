@@ -139,3 +139,15 @@ class TestSafeParse:
                 messages=[{"role": "user", "content": "ocr"}],
                 response_format=FakeBoxes,
             )
+
+
+def test_openrouter_requests_demand_zero_data_retention(monkeypatch):
+    """Tax documents may only go to hosts that keep nothing."""
+    from src.llm_config import privacy_options
+
+    monkeypatch.setenv("OPENAI_BASE_URL", "https://openrouter.ai/api/v1")
+    provider = privacy_options()["extra_body"]["provider"]
+    assert provider == {"zdr": True, "data_collection": "deny"}
+
+    monkeypatch.delenv("OPENAI_BASE_URL")
+    assert privacy_options() == {}

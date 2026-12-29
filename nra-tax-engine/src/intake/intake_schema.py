@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 FilingStatus = Literal["single", "mfs", "qss"]
 
@@ -37,10 +37,24 @@ class IntakeIdentity(BaseModel):
     ssn: str = Field(default="", description="9 digits, no dashes. Empty if no SSN.")
     itin: str = Field(default="", description="9 digits, no dashes. Empty if no ITIN.")
 
+    @field_validator("ssn", "itin", "spouse_ssn_or_itin")
+    @classmethod
+    def _nine_digits(cls, value: str) -> str:
+        digits = "".join(ch for ch in value if ch.isdigit())
+        if len(digits) not in (0, 9):
+            raise ValueError("An SSN or ITIN has 9 digits. Check the number.")
+        return digits
+
     country_of_citizenship: str = Field(default="", description="ISO2 country code.")
     country_of_tax_residence: str = Field(default="", description="ISO2 country code.")
     passport_number: str = ""
     passport_country: str = Field(default="", description="ISO2 country code.")
+    # Only printed on Form W-7 (filers without SSN and ITIN).
+    country_of_birth: str = Field(default="", description="ISO2 country code.")
+    sex: Literal["", "M", "F"] = ""
+    passport_expiration: str = Field(default="", description="ISO date (YYYY-MM-DD).")
+    visa_number: str = Field(default="", description="Number printed in red on the visa.")
+    visa_expiration: str = Field(default="", description="ISO date (YYYY-MM-DD).")
 
     us_address_line1: str = ""
     us_address_line2: str = ""
@@ -65,8 +79,19 @@ class IntakeIdentity(BaseModel):
     spouse_ssn_or_itin: str = ""
 
 
+class IntakeStay(BaseModel):
+    """One stay in the US."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entry_date: str = Field(description="ISO date the filer entered the US.")
+    exit_date: Optional[str] = Field(
+        default=None, description="ISO date the filer left; null while still in the US."
+    )
+
+
 class IntakeResidency(BaseModel):
-    """Residency / visa context. The OCR'd I-94 supplies the day counts."""
+    """Residency / visa context."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -74,6 +99,13 @@ class IntakeResidency(BaseModel):
     visa_type: str = Field(default="F-1")
     visa_subtype: Literal["student", "teacher_researcher", "trainee", "other"] = "student"
     first_us_arrival_year: int = Field(default=2024, ge=1900)
+    travel: List[IntakeStay] = Field(
+        default_factory=list,
+        description=(
+            "US stays covering the tax year and the two years before it. When "
+            "present, days are counted from these dates and no LLM is used."
+        ),
+    )
     prior_us_visa_history: List[str] = Field(
         default_factory=list,
         description=(
@@ -124,10 +156,21 @@ class IntakeIncome(BaseModel):
         default=False,
         description="True if a scholarship is for tuition/fees only (§117 exclusion).",
     )
+    prior_months_treaty_claimed: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="Months in earlier years this treaty benefit was claimed (Schedule OI L(1)(c)).",
+    )
     prior_year_treaty_claim_total: float = Field(
         default=0.0,
         ge=0.0,
-        description="For Schedule OI Item L — prior-year treaty exempt amount.",
+        description=(
+            "Display-only prior-year treaty exempt amount (Schedule OI's "
+            "TY2025 Item L column (c) actually asks for a number of "
+            "months, not a dollar figure — see TreatyState."
+            "prior_year_treaty_claim_total for detail; this value never "
+            "reaches the AcroForm)."
+        ),
     )
 
 
@@ -173,10 +216,21 @@ class IntakeBanking(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    direct_deposit: bool = False
     routing_number: str = Field(default="", description="9-digit routing number.")
     account_number: str = ""
     account_type: Literal["checking", "savings", ""] = ""
+
+    @field_validator("routing_number")
+    @classmethod
+    def _aba_checksum(cls, value: str) -> str:
+        """A typo here would send the refund to a stranger's bank."""
+        digits = "".join(c for c in value if c.isdigit())
+        if not digits:
+            return ""
+        weights = (3, 7, 1) * 3
+        if len(digits) != 9 or sum(int(d) * w for d, w in zip(digits, weights)) % 10:
+            raise ValueError("This is not a valid US routing number. Check the 9 digits.")
+        return digits
 
 
 class IntakeElections(BaseModel):
@@ -207,6 +261,7 @@ class IntakeExtras(BaseModel):
     is_opt_cpt: bool = False
     had_digital_assets: bool = False
     can_be_claimed_as_dependent: bool = False
+    charitable_cash_gifts: float = Field(default=0.0, ge=0.0)
     was_married_on_last_day: bool = False
     made_estimated_federal_payments: bool = False
     estimated_federal_payment_amount: float = Field(default=0.0, ge=0.0)
@@ -214,10 +269,41 @@ class IntakeExtras(BaseModel):
     filed_federal_extension: bool = False
     filed_previous_federal_return: bool = Field(
         default=False,
-        description="Schedule OI Item H — filed a 1040 in the prior tax year.",
+        description="Schedule OI Item I — filed a 1040 in the prior tax year.",
     )
     previous_return_year: Optional[int] = None
     previous_return_type: str = ""
+
+
+class IntakeSchool(BaseModel):
+    """School or exchange program, as printed on the I-20 / DS-2019 (Form 8843)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = ""
+    address: str = Field(default="", description="One line: street, city, state ZIP.")
+    phone: str = ""
+    director_name: str = ""
+    director_address: str = Field(default="", description="Blank = same as the school's.")
+    director_phone: str = ""
+    is_undergraduate: bool = False
+    length_of_stay: str = Field(default="", description="Program length, e.g. '24 months'.")
+
+
+class IntakeDeclarations(BaseModel):
+    """Yes/No statements printed on Schedule OI and Form 8843. Null = not asked."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ever_us_citizen: Optional[bool] = None
+    ever_green_card_holder: Optional[bool] = None
+    applied_for_green_card: Optional[bool] = None
+    changed_visa_status: Optional[bool] = None
+    visa_change_details: str = ""
+    treaty_income_taxed_abroad: Optional[bool] = None
+    foreign_financial_account: Optional[bool] = Field(
+        default=None, description="Form IT-203 item D1: any financial account outside the US."
+    )
 
 
 class IntakePayload(BaseModel):
@@ -236,3 +322,5 @@ class IntakePayload(BaseModel):
     banking: IntakeBanking = Field(default_factory=IntakeBanking)
     elections: IntakeElections = Field(default_factory=IntakeElections)
     extras: IntakeExtras = Field(default_factory=IntakeExtras)
+    school: IntakeSchool = Field(default_factory=IntakeSchool)
+    declarations: IntakeDeclarations = Field(default_factory=IntakeDeclarations)

@@ -1,8 +1,6 @@
 """Tests for the audit log."""
 
 import json
-import os
-from pathlib import Path
 
 from src.orchestrator.audit import _stable_hash, record
 from src.orchestrator.state import ReturnStateObject

@@ -46,6 +46,7 @@ class W2Entry:
     box_19_local_income_tax: float = 0.0  # NYC / Yonkers
     box_18_local_wages: float = 0.0
     box_20_locality_name: str = ""
+    box_15_state: str = ""  # blank is treated as NY (the only state we file)
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,7 @@ class WithholdingReport:
     medicare_withheld_w2: Decimal = ZERO
     state_income_tax_w2: Decimal = ZERO  # NY in v1
     local_income_tax_w2: Decimal = ZERO  # NYC / Yonkers in v1
+    ny_income_tax_w2: Decimal = ZERO  # the NY part of state_income_tax_w2
 
     sources_seen: list[str] = field(default_factory=list)
 
@@ -103,6 +105,7 @@ class WithholdingReport:
             "medicare_withheld_w2": float(self.medicare_withheld_w2),
             "state_income_tax_w2": float(self.state_income_tax_w2),
             "local_income_tax_w2": float(self.local_income_tax_w2),
+            "ny_income_tax_w2": float(self.ny_income_tax_w2),
             "sources_seen": list(self.sources_seen),
         }
 
@@ -122,6 +125,8 @@ def reconcile(
         report.medicare_withheld_w2 += _d(w.box_6_medicare_withheld)
         report.state_income_tax_w2 += _d(w.box_17_state_income_tax)
         report.local_income_tax_w2 += _d(w.box_19_local_income_tax)
+        if w.box_15_state.strip().upper() in {"", "NY"}:
+            report.ny_income_tax_w2 += _d(w.box_17_state_income_tax)
         report.sources_seen.append("W-2")
 
     for f in f1042s:

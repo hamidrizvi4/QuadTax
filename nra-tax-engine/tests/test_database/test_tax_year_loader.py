@@ -45,11 +45,11 @@ class TestLoadYear2025:
 
     def test_standard_deduction_india_single(self):
         sd = self.year.standard_deduction
-        assert sd.for_status("single", india_treaty=True) == 15000.0
+        assert sd.for_status("single", india_treaty=True) == 15750.0
 
     def test_dependent_deduction_capped_at_minimum_when_no_earned_income(self):
         """IRC §63(c)(5): with no earned income, a dependent's deduction is
-        the fixed minimum, far below the regular $15,000 amount."""
+        the fixed minimum, far below the regular $15,750 amount."""
         sd = self.year.standard_deduction
         amount = sd.for_dependent("single", earned_income=0.0, india_treaty=True)
         assert amount == 1350.0
@@ -65,7 +65,7 @@ class TestLoadYear2025:
         regular (non-dependent) standard deduction for their status."""
         sd = self.year.standard_deduction
         amount = sd.for_dependent("single", earned_income=100_000.0, india_treaty=True)
-        assert amount == 15000.0  # capped at the regular single amount
+        assert amount == 15750.0  # capped at the regular single amount
 
     def test_fica_wage_base_and_rates(self):
         ss = self.year.fica.social_security
@@ -83,7 +83,7 @@ class TestLoadYear2025:
 
     def test_ny_block_present(self):
         assert self.year.ny is not None
-        assert self.year.ny["treaty_conformity"]["honors_federal_treaties"] is False
+        assert self.year.ny["treaty_conformity"]["honors_federal_treaties"] is True
 
     def test_filing_status_constants(self):
         assert "single" in NRA_ALLOWED_FILING_STATUSES

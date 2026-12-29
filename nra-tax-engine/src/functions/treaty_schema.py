@@ -3,8 +3,7 @@
 Each US income-tax-treaty partner country lives in its own JSON file under
 ``src/database/tax_year/<year>/treaties/<ISO2>.json``. The schema below
 captures the per-article rules a NRA filer encounters: covered visa types,
-dollar/year caps, source restrictions, saving-clause-exception coverage,
-and Form 8833 disclosure thresholds.
+dollar/year caps, source restrictions and saving-clause-exception coverage.
 
 Design choices:
     * One file per country — smaller diffs, easier per-country authorship.
@@ -107,24 +106,6 @@ class TreatyArticle(BaseModel):
     saving_clause_exception_cite: Optional[str] = Field(
         default=None,
         description="Citation for the saving-clause exception (protocol paragraph, MOU, etc.).",
-    )
-    requires_form_8833_if_over: Optional[float] = Field(
-        default=10000.0,
-        ge=0.0,
-        description=(
-            "Dollar threshold above which Form 8833 disclosure is required under "
-            "IRC §6114 and Treas. Reg. §301.6114-1. None = always required for this article. "
-            "Set to a high number (or use the Notice 2010-21 exception flag) when no "
-            "disclosure is needed for routine claims."
-        ),
-    )
-    notice_2010_21_exception: bool = Field(
-        default=False,
-        description=(
-            "If true, Form 8833 is NOT required for this claim regardless of amount, "
-            "per Rev. Proc. 2007-66 / Notice 2010-21. Applies to enumerated routine "
-            "treaty positions for individuals (e.g., student-wage exemptions)."
-        ),
     )
     pub901_table_ref: Optional[str] = Field(
         default=None,

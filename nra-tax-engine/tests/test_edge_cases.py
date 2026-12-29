@@ -5,13 +5,10 @@ Issue #11: Add comprehensive tests for edge cases using both example-based and p
 
 import pytest
 from hypothesis import given, strategies as st, assume
-from hypothesis.strategies import composite, builds
 from unittest.mock import MagicMock
 from src.agents.l4_treaty import TreatyAgent, TreatyCategoryMapping
 from src.orchestrator.state import ReturnStateObject
-from src.agents.l3_income import IncomeAgent
-from src.orchestrator.engine import TaxEngine
-from src.intake.intake_schema import IntakePayload
+from src.agents.l3_income import IncomeAgent, W2Data
 
 
 def _mock_classifier(category: str) -> MagicMock:
@@ -187,6 +184,15 @@ class TestEdgeCasePropertyBased:
         assume(-25000 <= w2_withholding <= 25000)
 
         mock_client = MagicMock()
+        completion = MagicMock()
+        completion.choices = [MagicMock()]
+        completion.choices[0].message.parsed = W2Data(
+            box_1_wages=w2_wages,
+            box_2_fed_withholding=w2_withholding,
+            box_4_ss_withheld=0.0,
+            box_6_medicare_withheld=0.0,
+        )
+        mock_client.beta.chat.completions.parse.return_value = completion
         agent = IncomeAgent(llm_client=mock_client)
 
         state = ReturnStateObject()

@@ -23,7 +23,7 @@ class MockParseResponse:
         self.choices = [MockChoice(parsed_obj)]
 
 
-def _mock_llm_parse_router(model, messages, response_format, temperature=0.0):
+def _mock_llm_parse_router(model, messages, response_format, temperature=0.0, **_):
     """Dynamically routes LLM predictions to deterministic dummy Pydantic objects based on the requested format."""
     if response_format == I94DayCountParams:
         return MockParseResponse(
