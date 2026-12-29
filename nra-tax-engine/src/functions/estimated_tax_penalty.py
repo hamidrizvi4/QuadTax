@@ -27,13 +27,10 @@ Two deliberate simplifications, both documented inline where they apply:
        this estimate, never more — this stays a worst-case bound, matching
        the original stub's design intent, just a tighter one.
 
-IRS_UNDERPAYMENT_ANNUAL_RATE is a single current-period §6621 rate applied
-uniformly across all quarters. The real rate is published quarterly by the
-IRS (federal short-term rate + 3 points) and can change every quarter —
-this constant is a PLACEHOLDER that must be verified against the current
-quarter's published Revenue Ruling and refreshed periodically, the same
-convention already used for src/database/tax_year/2025/ny.json's indexed
-figures.
+IRS_UNDERPAYMENT_ANNUAL_RATE is the §6621 rate for TY2025's penalty period:
+7% for every quarter from Q2 2025 through Q1 2026 (Rev. Rul. 2025-22). It
+dropped to 6% on April 1, 2026, so the last two weeks are overstated by a
+few cents — a worst-case bound. Refresh when a new tax year is added.
 
 ``evaluate()`` also populates Form 2210, Part I, lines 4/5/8/9
 (``EstimatedTaxPenaltyResult.line_4_current_year_tax`` etc.) unconditionally,
@@ -57,9 +54,8 @@ from typing import List
 ZERO = Decimal("0")
 SAFE_HARBOR_DE_MINIMIS = Decimal("1000")
 
-# PLACEHOLDER — verify against the current quarter's published Rev. Rul.
-# (IRC §6621: federal short-term rate + 3 percentage points) and refresh.
-IRS_UNDERPAYMENT_ANNUAL_RATE = Decimal("0.08")
+# IRC §6621 rate, Q2 2025 – Q1 2026 (Rev. Rul. 2025-22). See module docstring.
+IRS_UNDERPAYMENT_ANNUAL_RATE = Decimal("0.07")
 
 
 def _d(value) -> Decimal:

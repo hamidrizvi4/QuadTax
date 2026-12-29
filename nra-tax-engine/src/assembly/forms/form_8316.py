@@ -27,6 +27,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.assembly.forms._common import join_nonempty
+
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
 
@@ -58,16 +60,9 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         ),
         "q7_claimed_against_federal_tax": "/2",  # No
         "q7_claimed_against_federal_tax_amount": "",
-        # Line 9 ("Name and address of employer") is a single combined
-        # name+address field (FillText7) on the real PDF, but
-        # ReturnStateObject only carries IncomeState.employer_name -- there
-        # is no employer_address/street/city/state/zip field anywhere in
-        # state.py, so only the name is available to populate here. This is
-        # a genuine intake-data gap (not a bug in this mapping): fabricating
-        # an address would be worse than leaving it off, so only the name is
-        # written and the address portion of the line is left for the filer
-        # to fill in by hand before mailing.
-        "employer_name": state.income.employer_name,
+        "employer_name": join_nonempty(
+            state.income.employer_name, state.income.employer_address
+        ),
         "signature_phone": state.identity.daytime_phone,
         # The real PDF also has a "Convenient hours for us to call" field
         # (FillText11) on the same line as the phone number. No intake

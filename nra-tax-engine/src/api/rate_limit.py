@@ -14,19 +14,36 @@ assigns this same instance to ``app.state.limiter``.
 
 from __future__ import annotations
 
+import hmac
+import os
+
+from fastapi import Request
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
-# Keyed by remote address (``request.client.host``). This is the right
-# default for this service: it sits behind a single reverse proxy / load
-# balancer today, not a multi-hop CDN, so there is no ``X-Forwarded-For``
-# chain to parse. If that changes, swap ``get_remote_address`` for a
-# proxy-aware key function here (one place) rather than per-route.
-limiter = Limiter(key_func=get_remote_address)
+from src.api.auth import _API_KEY_ENV
 
-# Applied to endpoints that trigger expensive LLM calls (POST /api/v1/submit,
-# POST /api/v1/ocr). Bounds per-IP request volume so a single caller cannot
-# drive unbounded LLM API cost or DoS the pipeline. GET /api/v1/healthz is
-# deliberately never decorated with this — it must stay usable for
-# liveness/readiness probes regardless of traffic elsewhere.
-LLM_ENDPOINT_RATE_LIMIT = "20/minute"
+
+
+def client_key(request: Request) -> str:
+    """The end user's address.
+
+    All traffic arrives from our own Next.js server, so the socket address is the
+    same for everyone and would make all users share one quota. That server passes
+    the browser's address in ``X-Forwarded-For``; it is believed only on requests
+    that carry the valid API key.
+    """
+    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+    token = request.headers.get("authorization", "").removeprefix("Bearer ")
+    expected = os.getenv(_API_KEY_ENV, "")
+    if forwarded and expected and hmac.compare_digest(token.encode(), expected.encode()):
+        return forwarded
+    return get_remote_address(request)
+
+
+limiter = Limiter(key_func=client_key)
+
+# POST /ocr calls a paid model once or twice per file, one file per request.
+# POST /submit renders PDFs. Healthz is deliberately not limited.
+OCR_RATE_LIMIT = "60/minute"
+SUBMIT_RATE_LIMIT = "20/minute"

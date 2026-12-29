@@ -16,15 +16,16 @@ The evaluator handles:
     * Dollar caps (capped per year) and year caps (window from arrival).
     * Visa-type filtering (e.g. ``F-1`` student articles do not apply to
       ``J-1`` researchers).
-    * Form 8833 disclosure triggers per article, with Notice 2010-21 exception.
+    * Which claims need Form 8833 (almost none, see ``_needs_form_8833``).
 """
 
 from __future__ import annotations
 
 import json
 import logging
+from functools import lru_cache
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Dict, FrozenSet, List, Optional, Union
 
 from src.functions.treaty_schema import (
     AppliedTreatyBenefit,
@@ -34,6 +35,25 @@ from src.functions.treaty_schema import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _needs_form_8833(category: TreatyCategory) -> bool:
+    """Reg. §301.6114-1(c), quoted in the Form 8833 instructions, waives reporting
+    for an individual's "dependent personal services, pensions, annuities, social
+    security, and other public pensions, as well as income derived by artists,
+    athletes, students, trainees, or teachers". Schedule OI item L still lists it."""
+    return category == "independent_personal_services"
+
+
+@lru_cache
+def _treaty_countries(tax_year: int) -> FrozenSet[str]:
+    folder = Path(__file__).parent.parent / "database" / "tax_year" / str(tax_year) / "treaties"
+    return frozenset(path.stem for path in folder.glob("*.json"))
+
+
+def has_treaty(iso2: str, tax_year: int = 2025) -> bool:
+    """True when this country has a treaty file, i.e. its residents may claim something."""
+    return iso2.upper() in _treaty_countries(tax_year)
 
 
 class TreatyEvaluator:
@@ -145,19 +165,6 @@ class TreatyEvaluator:
             return max(0.0, float(gross_amount))
         return max(0.0, min(float(gross_amount), float(article.max_dollar_cap)))
 
-    def _form_8833_required(
-        self,
-        article: TreatyArticle,
-        exempt_amount: float,
-    ) -> bool:
-        """Apply IRC §6114 disclosure rule with the Notice 2010-21 exception."""
-        if article.notice_2010_21_exception:
-            return False
-        threshold = article.requires_form_8833_if_over
-        if threshold is None:
-            return True
-        return exempt_amount > threshold
-
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -220,7 +227,7 @@ class TreatyEvaluator:
             if exempt <= 0:
                 continue
 
-            requires_8833 = self._form_8833_required(article, exempt)
+            requires_8833 = _needs_form_8833(article.category)
 
             explanation = self._build_explanation(doc, article, exempt)
 

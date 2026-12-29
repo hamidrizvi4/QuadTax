@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.functions.tax_math import round_dollar
+
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
 
@@ -22,7 +24,18 @@ class CreditsAgent:
         report = current_state.withholding_report
         if report:
             # Trust the reconciler if L3 produced one.
-            total_credits = float(report.get("federal_total", 0.0))
+            # Round per 1040-NR line (25a/25b/25g/26) so line 33 equals the
+            # printed sum rather than a separately rounded total.
+            total_credits = sum(
+                float(round_dollar(amount))
+                for amount in (
+                    report.get("federal_w2", 0.0),
+                    report.get("federal_1099", 0.0),
+                    float(report.get("federal_1042s_ch3", 0.0))
+                    + float(report.get("federal_1042s_ch4", 0.0)),
+                    report.get("federal_estimated_payments", 0.0),
+                )
+            )
         else:
             # Backward-compat: legacy callers may bypass the reconciler.
             total_credits = (

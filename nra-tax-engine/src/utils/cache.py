@@ -7,10 +7,8 @@ and latency during peak load.
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 from functools import lru_cache
-from pathlib import Path
 from typing import Any, Optional
 
 # In-memory cache size (can be overridden via env for prod Redis)

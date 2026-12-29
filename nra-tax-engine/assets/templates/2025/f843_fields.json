@@ -15,9 +15,8 @@
   "line_1_reason_withheld_in_error": "topmostSubform[0].Page1[0].c1_1[4]",
   "line_4_type_of_tax_employment": "topmostSubform[0].Page1[0].c1_2[0]",
   "line_5_return_type_941": "topmostSubform[0].Page2[0].c2_4[0]",
-  "line_4_explanation_irc_section": "topmostSubform[0].Page2[0].f2_2[0]",
   "line_5_employer_ein": "topmostSubform[0].Page1[0].f1_11[0]",
-  "line_7_explanation_text": "topmostSubform[0].Page2[0].ExplainWhy[0].f2_3[0]",
-  "signature_name": "topmostSubform[0].Page1[0].f1_2[0]",
-  "signature_phone": "topmostSubform[0].Page1[0].f1_16[0]"
+  "signature_phone": "topmostSubform[0].Page1[0].f1_16[0]",
+  "line_8_explanation": "topmostSubform[0].Page2[0].ExplainWhy[0].f2_3[0]",
+  "line_7_none_of_the_above": "topmostSubform[0].Page2[0].c2_15[3]"
 }

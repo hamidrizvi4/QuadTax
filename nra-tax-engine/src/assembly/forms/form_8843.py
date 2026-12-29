@@ -54,75 +54,31 @@ assumptions, verify against the actual rects):
         unmapped entirely (no f2_01..f2_08 entries in f8843_fields.json)
         rather than fabricated.
 
-Two fields with no backing intake/state data — left blank rather than
-fabricated, see inline comments: Part II line 5/6 (teaching institution /
-program director) and Part III line 9/10 (academic institution / program
-director). Nothing in ReturnStateObject captures a school or program-
-sponsor name; ``IncomeState.employer_name`` is the *wage payer* for FICA
-Form 843/8316 purposes, not the academic institution, and would frequently
-be wrong (e.g. an on-campus job at a different school than the one that
-issued the visa, or a scholarship-only filer with no employer at all).
+Lines 5/6 and 9/10 come from ``state.school`` (the I-20 or DS-2019). The wage
+payer is never used there: it is often not the academic institution.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Tuple
+from typing import TYPE_CHECKING
 
+from src.assembly.form_list import needs_1040nr
+from src.assembly.forms._common import date_mdy, join_nonempty, yes_no
 from src.assembly.forms.form_8833 import _format_address
+from src.database.countries import country_name
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
-
-
-def _fmt_mmddyyyy(iso_date) -> str:
-    """Convert an ISO ``YYYY-MM-DD`` date to ``MM/DD/YYYY``.
-
-    f1_09 is a plain (non-comb) text field, so slashes are safe here
-    (contrast form_w7.py's ``_fmt_comb_date``, which strips them because
-    that PDF's date fields are fixed 8-cell comb fields).
-    """
-    if not iso_date:
-        return ""
-    try:
-        y, m, d = str(iso_date).split("-")
-        return f"{m}/{d}/{y}"
-    except ValueError:
-        return ""
-
-
-def _yes_no(value: bool, applicable: bool) -> Tuple[bool, bool]:
-    """Return ``(yes_checked, no_checked)`` for a paired Yes/No line.
-
-    The real PDF encodes each Yes/No line as two INDEPENDENT /Btn fields
-    (e.g. c1_2[0] states ``['/1', '/Off']`` for Yes, c1_2[1] states
-    ``['/2', '/Off']`` for No) rather than one shared radio group — verified
-    via the widget /AP/N export states, not reader.get_fields()'s /_States_
-    summary. Passing bare bools for BOTH kids (matching the
-    ``schedule_oi.py`` c1_6/c1_7/... and ``form_1040nr.py``
-    ``digital_assets_yes``/``digital_assets_no`` convention already used
-    elsewhere in this codebase for the identical PDF quirk) lets
-    FormPopulator._format_for_acro resolve each kid against its OWN real
-    ``/_States_`` — safe here because each kid's states are genuinely just
-    its one "on" state plus "/Off", not two different "on" meanings sharing
-    one fallback. Previously form_8843.py only mapped the "Yes" kid and
-    passed a raw bool through, which meant a computed ``False`` correctly
-    left "Yes" unchecked but never checked "No" either — both boxes stayed
-    blank, which reads as "left unanswered" rather than "No" on the actual
-    filled PDF. When the line isn't applicable to this filer at all (e.g.
-    Part III's lines 12/13 for a Part II teacher), both boxes stay
-    unchecked rather than guessing an answer for a question the filer was
-    never asked.
-    """
-    if not applicable:
-        return False, False
-    return bool(value), not bool(value)
 
 
 def compute_field_map(state: "ReturnStateObject") -> dict:
     ident = state.identity
     residency = state.residency
 
-    visa = (residency.exempt_visa_type or "").upper()
+    school = state.school
+    declared = state.declarations
+
+    visa = (residency.visa_type or residency.exempt_visa_type or "").upper()
     subtype = residency.visa_subtype
 
     # Part II (Teachers and Trainees, lines 5-8) vs Part III (Students,
@@ -163,24 +119,36 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         ident.foreign_city,
         ident.foreign_state_province,
         ident.foreign_postal_code,
-        ident.foreign_country,
+        country_name(ident.foreign_country),
     )
 
-    # Line 1a wants the visa type AND the date the filer entered the US.
-    # ResidencyState.first_us_entry_date carries the latter (intake-seeded,
-    # also used by L1's arrival-year dual-status detection).
-    entry_date = _fmt_mmddyyyy(residency.first_us_entry_date)
-    if visa and entry_date:
-        line_1a = f"{visa}, entered {entry_date}"
-    else:
-        line_1a = visa or ""
+    if needs_1040nr(state):
+        # "Fill in your addresses only if you are filing this form by itself."
+        us_address = foreign_address = ""
 
-    # Line 4b — days excluded from the SPT because of exempt status. Only
-    # meaningful when the filer actually claimed the exemption; raw presence
-    # minus SPT-counted presence gives the excluded count.
-    days_excluded = max(
-        0, residency.days_present_current_year - residency.spt_days_current_year
+    # Line 1a: visa type and "the corresponding date of the most recent entry to
+    # the United States" (Form 8843 instructions) — as of the end of the tax year.
+    entries = [
+        stay["entry_date"]
+        for stay in residency.travel
+        if stay["entry_date"] <= f"{state.tax_year}-12-31"
+    ]
+    last_entry = max(entries, default=residency.first_us_entry_date or "")
+    line_1a = join_nonempty(visa, f"entered {date_mdy(last_entry)}" if last_entry else "")
+    line_1b = join_nonempty(
+        visa, declared.visa_change_details if declared.changed_visa_status else ""
     )
+
+    # Line 4b — days excluded from the substantial presence test: every day of
+    # the year for an exempt individual, none otherwise.
+    days_excluded = residency.days_present_current_year if residency.is_exempt_individual else 0
+
+    institution = join_nonempty(school.name, school.address, school.phone)
+    director = join_nonempty(
+        school.director_name,
+        school.director_address or school.address,
+        school.director_phone or school.phone,
+    ) if school.director_name else ""
 
     # Line 7 (Part II) / Line 11 (Part III) — visa type held during each of
     # the 6 calendar years immediately before the current tax year (always a
@@ -204,22 +172,18 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
     # window (IRC §7701(b)(5)(E)) instead of the 5-year student window; both
     # rely on the same continuous-presence approximation already documented
     # on ResidencyState.years_in_exempt_status / SubstantialPresenceCalculator.
-    exempt_2_of_6_yes, exempt_2_of_6_no = _yes_no(
-        residency.years_in_exempt_status > 2, is_part_ii
+    exempt_2_of_6_yes, exempt_2_of_6_no = yes_no(
+        residency.years_in_exempt_status > 2 if is_part_ii else None
     )
     # Line 12 (Part III) — "Were you exempt ... for any part of more than 5
     # calendar years?"
-    exempt_more_than_5_years_yes, exempt_more_than_5_years_no = _yes_no(
-        residency.years_in_exempt_status > 5, is_part_iii
+    exempt_more_than_5_years_yes, exempt_more_than_5_years_no = yes_no(
+        residency.years_in_exempt_status > 5 if is_part_iii else None
     )
-    # Line 13 (Part III) — "did you apply for, or take other affirmative
-    # steps toward, LPR status?" No intake field collects LPR (green card)
-    # application steps today — False is the correct default for the
-    # overwhelming majority of student filers, but this should become
-    # intake-derived once that's collected.
-    applied_for_lpr_status = False
-    applied_for_lpr_yes, applied_for_lpr_no = _yes_no(
-        applied_for_lpr_status, is_part_iii
+    # Line 13 (Part III) — "did you apply for, or take other affirmative steps to
+    # apply for, lawful permanent resident status?"
+    applied_for_lpr_yes, applied_for_lpr_no = yes_no(
+        declared.applied_for_green_card if is_part_iii else None
     )
 
     return {
@@ -230,9 +194,9 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         "part_I_address_us_line1": us_address,
         "part_I_address_foreign_line1": foreign_address,
         "part_I_line_1a_visa_and_entry_date": line_1a,
-        "part_I_line_1b_current_status": visa,
-        "part_I_country_citizenship": ident.country_of_citizenship,
-        "part_I_passport_issuing_country": ident.passport_country,
+        "part_I_line_1b_current_status": line_1b,
+        "part_I_country_citizenship": country_name(ident.country_of_citizenship),
+        "part_I_passport_issuing_country": country_name(ident.passport_country),
         "part_I_passport_number": ident.passport_number,
         # Line 4a — raw physical presence, NOT the SPT-adjusted count (which
         # is 0 for a fully-exempt filer and would misreport actual presence).
@@ -243,8 +207,8 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         # ---- Part II — Teachers and Trainees ---------------------------
         "_part_II_relevant": is_part_ii,
         "_part_II_role": "teacher" if is_teacher else ("trainee" if is_trainee else ""),
-        "part_II_line_5_teaching_institution": "",  # intake-derived; see module docstring
-        "part_II_line_6_program_director": "",  # intake-derived; see module docstring
+        "part_II_line_5_teaching_institution": institution if is_teacher else "",
+        "part_II_line_6_program_director": director if is_part_ii else "",
         "part_II_line_7_visa_yr_minus_6": visa_by_year[grid_years[0]] if is_part_ii else "",
         "part_II_line_7_visa_yr_minus_5": visa_by_year[grid_years[1]] if is_part_ii else "",
         "part_II_line_7_visa_yr_minus_4": visa_by_year[grid_years[2]] if is_part_ii else "",
@@ -255,8 +219,8 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         "part_II_line_8_exempt_2_of_6_no": exempt_2_of_6_no,
         # ---- Part III — Students ---------------------------------------
         "_part_III_relevant": is_part_iii,
-        "part_III_line_9_school_name": "",  # intake-derived; see module docstring
-        "part_III_line_10_director_name": "",  # intake-derived; see module docstring
+        "part_III_line_9_school_name": institution if is_part_iii else "",
+        "part_III_line_10_director_name": director if is_part_iii else "",
         # Oldest (tax_year - 6) to newest (tax_year - 1).
         "part_III_line_11_visa_yr_minus_6": visa_by_year[grid_years[0]] if is_part_iii else "",
         "part_III_line_11_visa_yr_minus_5": visa_by_year[grid_years[1]] if is_part_iii else "",

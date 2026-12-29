@@ -52,7 +52,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Iterable
 
 ZERO = Decimal("0")
 # TY2025 (OBBBA-raised) SALT caps — see module docstring. Filing status on

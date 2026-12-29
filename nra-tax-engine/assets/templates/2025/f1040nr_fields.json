@@ -16,7 +16,6 @@
   "digital_assets_yes": "topmostSubform[0].Page1[0].c1_6[0]",
   "digital_assets_no": "topmostSubform[0].Page1[0].c1_6[1]",
   "line_1a_wages": "topmostSubform[0].Page1[0].f1_42[0]",
-  "line_1k_treaty_exempt_wages": "topmostSubform[0].Page1[0].Line1k_ReadOrder[0].f1_53[0]",
   "line_1z_total_wages_net": "topmostSubform[0].Page1[0].f1_54[0]",
   "line_9_total_income": "topmostSubform[0].Page1[0].f1_69[0]",
   "line_11_agi": "topmostSubform[0].Page1[0].f1_71[0]",
@@ -48,5 +47,9 @@
   "line_38_estimated_tax_penalty": "topmostSubform[0].Page2[0].f2_43[0]",
   "signature_occupation": "topmostSubform[0].Page2[0].f2_47[0]",
   "signature_daytime_phone": "topmostSubform[0].Page2[0].f2_49[0]",
-  "signature_email": "topmostSubform[0].Page2[0].f2_50[0]"
+  "signature_email": "topmostSubform[0].Page2[0].f2_50[0]",
+  "line_1k_treaty_exempt": "topmostSubform[0].Page1[0].Line1k_ReadOrder[0].f1_53[0]",
+  "line_8_additional_income": "topmostSubform[0].Page1[0].f1_68[0]",
+  "third_party_designee_yes": "topmostSubform[0].Page2[0].c2_7[0]",
+  "third_party_designee_no": "topmostSubform[0].Page2[0].c2_7[1]"
 }

@@ -31,6 +31,7 @@ from src.database.tax_year import load_year, supported_years
 from src.functions import estimated_tax_penalty as etp_module
 from src.functions import itin_eligibility as itin_module
 from src.functions.amt_calculator import AMTCalculator
+from src.intake.document_extractor import OcrResult
 from src.orchestrator import validators as validators_module
 from src.orchestrator.audit import record as audit_record
 from src.orchestrator.state import ReturnStateObject
@@ -245,7 +246,7 @@ class TaxEngine:
         if itin_result.needs_w7 and "W-7" not in state.forms_required:
             state.forms_required.append("W-7")
 
-        # Estimated tax penalty — surface Form 2210 attachment if no safe harbor.
+        # Estimated tax penalty.
         wh_report = state.withholding_report or {}
         estimated_paid = float(wh_report.get("federal_estimated_payments", 0.0))
         penalty_result = etp_module.evaluate(
@@ -255,8 +256,27 @@ class TaxEngine:
             tax_year=state.tax_year,
         )
         state.estimated_tax_penalty = penalty_result.to_dict_floats()
-        if penalty_result.must_attach_form_2210 and "2210" not in state.forms_required:
-            state.forms_required.append("2210")
+        # Form 2210, page 1: with no box in Part II checked, "Don't file Form 2210.
+        # You aren't required to figure your penalty because the IRS will figure it
+        # and send you a bill." So it is announced, never added to line 37.
+        if penalty_result.penalty_amount > 0:
+            state.notices.append(
+                "Too little tax was withheld during the year. The IRS may send you a bill of up "
+                f"to about ${penalty_result.penalty_amount:,.0f} for this. There is nothing to "
+                "file or pay for it now."
+            )
+        state.tax.refund_or_owed += float(amt.amt_owed)  # Schedule 2
+
+    @staticmethod
+    def _add_filing_notices(state: ReturnStateObject) -> None:
+        """Steps the filer must do by hand because a form is not vendored."""
+        if state.tax.line_8_scholarship > 0:
+            amount = f"{state.tax.line_8_scholarship:,.0f}"
+            state.notices.append(
+                "Add Schedule 1 (Form 1040) by hand: QuadTax does not have this form yet. "
+                f"Write your name and SSN/ITIN, enter {amount} on lines 8r, 9 and 10, and place "
+                "it right behind Form 1040-NR. Your 1040-NR line 8 already includes it."
+            )
 
     def run_full_pipeline(
         self,
@@ -265,6 +285,8 @@ class TaxEngine:
         form_1042s_ocr_texts: List[str],
         mcq_answers: Dict[str, Any],
         initial_state: ReturnStateObject | None = None,
+        documents: OcrResult | None = None,
+        output_dir: str = "outputs",
     ) -> Tuple[List[str], ReturnStateObject]:
         """Execute the continuous tax generation DAG from OCR to generated forms.
 
@@ -279,6 +301,10 @@ class TaxEngine:
                 yields more accurate W-7 / AMT detection. When omitted, the
                 engine constructs a fresh state and the identity is empty
                 until the API re-seeds it after the call.
+            documents: Extracted documents the filer already reviewed. Income
+                is taken from here without another LLM call.
+            output_dir: Where the generated forms go. Must be private to this
+                filing: forms carry SSNs.
 
         Returns:
             Tuple of ``(generated_pdf_paths, final_state)``.
@@ -338,6 +364,7 @@ class TaxEngine:
                 requires_services=requires_services,
                 is_qualified_expense=is_qualified_expense,
                 current_state=state,
+                documents=documents,
             ),
         )
 
@@ -405,6 +432,7 @@ class TaxEngine:
 
         # Phase 3 post-tax computations: AMT, ITIN, estimated-tax penalty.
         self._compute_phase3_addons(state)
+        self._add_filing_notices(state)
 
         # Human-in-loop gate. Any populated reason blocks assembly until the
         # API caller passes ``force_assembly=True``.
@@ -428,7 +456,7 @@ class TaxEngine:
         state.ready_for_assembly = True
 
         # L9 — Assembly
-        populator = FormPopulator(tax_year=state.tax_year)
+        populator = FormPopulator(tax_year=state.tax_year, outputs_dir=output_dir)
         generated_paths = populator.generate_filing_package(current_state=state)
 
         return generated_paths, state

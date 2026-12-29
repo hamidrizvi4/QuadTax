@@ -12,10 +12,22 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Dict
 
+from pydantic import BaseModel
+
 from src.intake.intake_schema import IntakePayload
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
+
+
+def _copy(source: BaseModel, target: BaseModel) -> None:
+    """Copy every intake field; the state model must declare each one.
+
+    ``setattr`` on a Pydantic model raises for an unknown field, so an intake
+    field that has no home in the state fails loudly instead of being dropped.
+    """
+    for name in type(source).model_fields:
+        setattr(target, name, getattr(source, name))
 
 
 class MCQRouter:
@@ -27,44 +39,21 @@ class MCQRouter:
 
         state = ReturnStateObject(tax_year=payload.residency.tax_year)
 
-        ident = state.identity
-        p = payload.identity
-        ident.first_name = p.first_name
-        ident.middle_initial = p.middle_initial
-        ident.last_name = p.last_name
-        ident.suffix = p.suffix
-        ident.date_of_birth = p.date_of_birth
-        ident.ssn = p.ssn
-        ident.itin = p.itin
-        ident.country_of_citizenship = p.country_of_citizenship
-        ident.country_of_tax_residence = p.country_of_tax_residence
-        ident.passport_number = p.passport_number
-        ident.passport_country = p.passport_country
-        ident.us_address_line1 = p.us_address_line1
-        ident.us_address_line2 = p.us_address_line2
-        ident.us_city = p.us_city
-        ident.us_state = p.us_state
-        ident.us_zip = p.us_zip
-        ident.foreign_address_line1 = p.foreign_address_line1
-        ident.foreign_address_line2 = p.foreign_address_line2
-        ident.foreign_city = p.foreign_city
-        ident.foreign_state_province = p.foreign_state_province
-        ident.foreign_country = p.foreign_country
-        ident.foreign_postal_code = p.foreign_postal_code
-        ident.occupation = p.occupation
-        ident.daytime_phone = p.daytime_phone
-        ident.email = p.email
-        ident.filing_status = p.filing_status
-        ident.spouse_first_name = p.spouse_first_name
-        ident.spouse_last_name = p.spouse_last_name
-        ident.spouse_ssn_or_itin = p.spouse_ssn_or_itin
+        _copy(payload.identity, state.identity)
+        # A married nonresident cannot file as single (or jointly).
+        if payload.extras.was_married_on_last_day and state.identity.filing_status == "single":
+            state.identity.filing_status = "mfs"
+        _copy(payload.school, state.school)
+        _copy(payload.declarations, state.declarations)
 
         # Residency seed — the L1 agent will overwrite status / day counts
         # but the visa_type, subtype, and arrival year come from intake.
         # visa_subtype specifically distinguishes a J-1 teacher/researcher
         # (2-year exempt window) from a J-1 student (5-year window) — L1
         # reads this to pick the right window.
+        state.residency.visa_type = payload.residency.visa_type
         state.residency.exempt_visa_type = payload.residency.visa_type
+        state.residency.travel = [stay.model_dump() for stay in payload.residency.travel]
         state.residency.visa_subtype = payload.residency.visa_subtype
         state.residency.prior_year_residency_status = (
             payload.residency.prior_year_residency_status
@@ -87,44 +76,26 @@ class MCQRouter:
         state.fica.has_form_8316 = payload.fica.has_form_8316
 
         # Prior-year treaty claim, for Schedule OI Item L display only.
+        state.treaty.prior_months_claimed = (
+            payload.income.prior_months_treaty_claimed
+            if payload.extras.filed_previous_federal_return
+            else 0
+        )
         state.treaty.prior_year_treaty_claim_total = (
             payload.income.prior_year_treaty_claim_total
         )
 
         # Direct deposit — Form 1040-NR line 35b/c/d.
-        state.tax.direct_deposit = payload.banking.direct_deposit
-        state.tax.routing_number = payload.banking.routing_number
-        state.tax.account_number = payload.banking.account_number
-        state.tax.account_type = payload.banking.account_type
-
-        # Elections/disclosures out of scope for this engine's NRA (§871)
-        # pipeline. validate_post_l1 blocks assembly when any is set.
-        state.elections.section_6013g_election = payload.elections.section_6013g_election
-        state.elections.section_6013h_election = payload.elections.section_6013h_election
-        state.elections.section_871d_election = payload.elections.section_871d_election
-        state.elections.large_foreign_gifts_over_100k = (
-            payload.elections.large_foreign_gifts_over_100k
+        _copy(payload.banking, state.tax)
+        state.tax.direct_deposit = bool(
+            payload.banking.routing_number and payload.banking.account_number
         )
-        state.elections.closer_connection_exception_claimed = (
-            payload.elections.closer_connection_exception_claimed
-        )
+        state.tax.account_type = payload.banking.account_type or "checking"
 
-        # Extras — captured on state even where no form line consumes them
-        # yet, so answered questions are never silently dropped.
-        e = payload.extras
-        state.extras.is_full_time_student = e.is_full_time_student
-        state.extras.is_degree_candidate = e.is_degree_candidate
-        state.extras.is_opt_cpt = e.is_opt_cpt
-        state.extras.had_digital_assets = e.had_digital_assets
-        state.extras.can_be_claimed_as_dependent = e.can_be_claimed_as_dependent
-        state.extras.was_married_on_last_day = e.was_married_on_last_day
-        state.extras.made_estimated_federal_payments = e.made_estimated_federal_payments
-        state.extras.estimated_federal_payment_amount = e.estimated_federal_payment_amount
-        state.extras.made_estimated_state_payments = e.made_estimated_state_payments
-        state.extras.filed_federal_extension = e.filed_federal_extension
-        state.extras.filed_previous_federal_return = e.filed_previous_federal_return
-        state.extras.previous_return_year = e.previous_return_year
-        state.extras.previous_return_type = e.previous_return_type
+        # Elections out of scope for this engine: validate_post_l1 blocks
+        # assembly when any is set.
+        _copy(payload.elections, state.elections)
+        _copy(payload.extras, state.extras)
 
         return state
 

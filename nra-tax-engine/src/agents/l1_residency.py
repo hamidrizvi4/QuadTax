@@ -1,10 +1,10 @@
 """
 L1 Residency Agent — Determines the user's tax residency status.
 
-This agent uses an LLM to accurately parse raw OCR text from an I-94 travel
-history document, count the number of days physically present in the US
-for the required tax years, and then strictly hands those integers off to
-the deterministic SubstantialPresenceCalculator for the actual IRS rules.
+Normal flow: ``state.residency.travel`` holds the filer's US stays (read from
+the I-94 and confirmed by the filer), days are counted in Python, and no LLM is
+involved. The LLM path below only serves callers that pass raw I-94 text.
+Either way the day counts go to the deterministic SubstantialPresenceCalculator.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from src.agents._llm_cache import LLMExtractionCache
 from src.agents._llm_safety import safe_parse
 from src.functions.spt_calculator import SubstantialPresenceCalculator
+from src.functions.travel_days import days_in_year
 from src.llm_config import PRIMARY_MODEL, SECONDARY_MODEL, get_openai_client
 
 if TYPE_CHECKING:
@@ -63,11 +64,57 @@ class ResidencyAgent:
             secondary_llm_client: Optional second client used for dual-extract
                 cross-checking of critical numeric fields.
         """
-        if llm_client is None:
-            self.llm_client = get_openai_client()
-        else:
-            self.llm_client = llm_client
+        self.llm_client = llm_client
         self.secondary_llm_client = secondary_llm_client
+
+    def _count_days(
+        self, i94_ocr_text: str, tax_year: int, state: ReturnStateObject
+    ) -> I94DayCountParams:
+        """Days present in the tax year and the two years before it."""
+        travel = state.residency.travel
+        if travel:
+            return I94DayCountParams(
+                days_current_year=days_in_year(travel, tax_year),
+                days_minus_1=days_in_year(travel, tax_year - 1),
+                days_minus_2=days_in_year(travel, tax_year - 2),
+            )
+        if i94_ocr_text.strip():
+            return self._count_days_with_llm(i94_ocr_text, tax_year)
+        state.requires_human_review.append(
+            "Travel dates are missing. Add the dates you entered and left the US "
+            "(from your I-94): Form 8843 and Schedule OI cannot be completed without them."
+        )
+        return I94DayCountParams(days_current_year=0, days_minus_1=0, days_minus_2=0)
+
+    def _count_days_with_llm(self, i94_ocr_text: str, tax_year: int) -> I94DayCountParams:
+        system_prompt = (
+            "You are a precise I-94 travel data extraction tool. "
+            "Your task is to look at the provided i94_ocr_text and calculate "
+            f"the exact number of days the person was physically present in the US "
+            f"for the tax year {tax_year}, {tax_year - 1}, and {tax_year - 2}.\n\n"
+            "CRITICAL RULE FOR LLM: Arrival and departure days both count as "
+            "full days of physical presence. (e.g., Arriving Jan 1 and leaving "
+            "Jan 2 is 2 days of presence). Return ONLY the requested JSON schema."
+        )
+
+        user_prompt = f"i94_ocr_text:\n{i94_ocr_text}"
+
+        cache_key = _i94_extraction_cache.make_key(tax_year, i94_ocr_text)
+        return _i94_extraction_cache.get_or_call(
+            cache_key,
+            lambda: safe_parse(
+                primary_client=self.llm_client or get_openai_client(),
+                primary_model=PRIMARY_MODEL,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                response_format=I94DayCountParams,
+                secondary_client=self.secondary_llm_client,
+                secondary_model=SECONDARY_MODEL if self.secondary_llm_client else None,
+                critical_fields=["days_current_year", "days_minus_1", "days_minus_2"],
+            ),
+        )
 
     def process_residency(
         self,
@@ -89,37 +136,9 @@ class ResidencyAgent:
         Returns:
             The updated ReturnStateObject with completed residency state.
         """
-        # 1. Ask LLM to extract day counts
-        system_prompt = (
-            "You are a precise I-94 travel data extraction tool. "
-            "Your task is to look at the provided i94_ocr_text and calculate "
-            f"the exact number of days the person was physically present in the US "
-            f"for the tax year {tax_year}, {tax_year - 1}, and {tax_year - 2}.\n\n"
-            "CRITICAL RULE FOR LLM: Arrival and departure days both count as "
-            "full days of physical presence. (e.g., Arriving Jan 1 and leaving "
-            "Jan 2 is 2 days of presence). Return ONLY the requested JSON schema."
-        )
+        extracted_days = self._count_days(i94_ocr_text, tax_year, current_state)
+        current_state.residency.visa_type = visa_type
 
-        user_prompt = f"i94_ocr_text:\n{i94_ocr_text}"
-
-        cache_key = _i94_extraction_cache.make_key(tax_year, i94_ocr_text)
-        extracted_days: I94DayCountParams = _i94_extraction_cache.get_or_call(
-            cache_key,
-            lambda: safe_parse(
-                primary_client=self.llm_client,
-                primary_model=PRIMARY_MODEL,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                response_format=I94DayCountParams,
-                secondary_client=self.secondary_llm_client,
-                secondary_model=SECONDARY_MODEL if self.secondary_llm_client else None,
-                critical_fields=["days_current_year", "days_minus_1", "days_minus_2"],
-            ),
-        )
-
-        # 2. The Deterministic Handoff
         # visa_subtype is read from state (already seeded by MCQRouter from
         # intake before the pipeline starts) rather than threaded through
         # mcq_answers — it distinguishes a J-1 teacher/researcher's 2-year
@@ -163,7 +182,7 @@ class ResidencyAgent:
             prior_visa_was_resident=prior_visa_was_resident,
         )
 
-        # 3. State Mutation
+        # State mutation
         # Map dictionary values to the ResidencyState pydantic model
         current_state.residency.status = result["status"]
         current_state.residency.spt_days_current_year = result["spt_days_current_year"]

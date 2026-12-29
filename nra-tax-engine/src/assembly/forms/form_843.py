@@ -74,14 +74,9 @@ position-sorted extract_text). Notes on things that are easy to get wrong:
                        (specify, paired text field f2_1[0]). FICA/SS/
                        Medicare is reported by the employer on Form 941 ->
                        box d (c2_4[0]).
-        f2_2[0]        Line 6 — Internal Revenue Code section for a penalty
-                       claim. Not strictly a penalty claim, but IRS
-                       instructions accept citing the substantive Code
-                       section here for an "in error" withholding claim.
-        c2_15[0..3]    Line 7 — reason for penalty/interest abatement
-                       (a-d). Only applicable to penalty/interest claims
-                       (line 1 items g-n), not to a FICA refund (line 1
-                       item e) — correctly left entirely unchecked.
+        f2_2[0]        Line 6 — code section a *penalty* is based on: blank.
+        c2_15[0..3]    Line 7 — a-c are interest/penalty reasons; box d is
+                       "None of the above reasons apply".
         f2_3[0]        Line 8 — explanation (nested under ExplainWhy[0]).
         f2_4/f2_5      Identity Protection PIN boxes (filer/spouse) — no
                        intake field collects an IP PIN; correctly blank.
@@ -101,6 +96,8 @@ left blank rather than fabricated):
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
+
+from src.assembly.forms._common import mailing_address
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
@@ -129,91 +126,52 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
 
     total_amount = float(fica.incorrect_ss_withheld) + float(fica.incorrect_medicare_withheld)
 
-    # The evidence clause must reflect what the filer actually confirmed —
-    # Form 8316 is the FILER's own self-certification (not an employer
-    # document), and asserting the employer was asked when that hasn't been
-    # confirmed would misstate a fact on a document filed under penalty of
-    # perjury.
     if fica.has_form_8316:
-        evidence_clause = (
-            "The employer has confirmed in writing that it will not issue a "
-            "refund; a copy of that statement is attached."
+        evidence = (
+            "My employer confirmed in writing that it will not refund this tax. "
+            "The statement is attached."
         )
     elif fica.employer_attempted_refund:
-        evidence_clause = (
-            "The filer requested a refund from the employer and did not "
-            "receive one. Form 8316 (the filer's own certification, "
-            "attached) documents this per Treas. Reg. §31.3121(b)(19)-1(a), "
-            "since no written employer statement is available."
-        )
+        evidence = "I asked my employer for a refund and did not receive one (Form 8316 attached)."
     else:
-        evidence_clause = (
-            "Form 8316 (the filer's own certification, attached) is "
-            "provided per Treas. Reg. §31.3121(b)(19)-1(a). The filer should "
-            "request a refund from the employer before mailing this claim, "
-            "if not already done."
-        )
+        evidence = "My employer has not refunded this tax (Form 8316 attached)."
 
-    explanation = (
-        "Refund of Social Security and Medicare taxes withheld in error from a "
-        "nonresident alien on a {visa} visa during the exempt period under IRC "
-        "§3121(b)(19) and Treas. Reg. §31.3121(b)(19)-1. {evidence} Copies of "
-        "W-2(s) showing the withholding and Form I-94 evidencing visa status "
-        "are attached."
-    ).format(visa=state.residency.exempt_visa_type or "F-1", evidence=evidence_clause)
+    visa = state.residency.visa_type or state.residency.exempt_visa_type or "F-1"
+    explanation = "\n".join(
+        (
+            f"I was a nonresident alien on a {visa} visa during {state.tax_year}. Under Internal "
+            "Revenue Code section 3121(b)(19) my wages were exempt from Social Security and "
+            "Medicare taxes, but my employer withheld them.",
+            "How I computed the amount on line 2, from my Form W-2:",
+            f"Social Security tax withheld (box 4): ${float(fica.incorrect_ss_withheld):,.2f}",
+            f"Medicare tax withheld (box 6): ${float(fica.incorrect_medicare_withheld):,.2f}",
+            f"Total: ${total_amount:,.2f}",
+            evidence,
+            "Copies of my Form W-2, visa, Form I-94 and Form I-20 or DS-2019 are attached.",
+        )
+    )
 
     # Legal name for a document filed under penalty of perjury should
     # include middle initial / suffix when on file, not just first + last.
     name_parts = [ident.first_name, ident.middle_initial, ident.last_name, ident.suffix]
     full_name = " ".join(p for p in name_parts if p)
 
-    # Address block — Form 843's "City, town, or post office" / "State" /
-    # "ZIP code" are three SEPARATE boxes (f1_8/f1_9/f1_10), not one
-    # combined string. When the filer has already left the US and only a
-    # foreign address is on file, use that as the primary mailing address
-    # (the form accepts a foreign address on the same line per its own
-    # instructions) and populate the dedicated foreign country/province/
-    # postal-code boxes; the domestic State/ZIP boxes stay blank in that
-    # case since they don't apply to a foreign address.
-    has_us_address = bool(ident.us_address_line1)
-    if has_us_address:
-        address_line1 = ident.us_address_line1
-        address_apt = ident.us_address_line2
-        address_city = ident.us_city
-        address_state = ident.us_state
-        address_zip = ident.us_zip
-        foreign_country_name = ""
-        foreign_province_county = ""
-        foreign_postal_code = ""
-    else:
-        address_line1 = ident.foreign_address_line1
-        address_apt = ident.foreign_address_line2
-        address_city = ident.foreign_city
-        address_state = ""
-        address_zip = ""
-        foreign_country_name = ident.foreign_country
-        foreign_province_county = ident.foreign_state_province
-        foreign_postal_code = ident.foreign_postal_code
+    address = mailing_address(ident)
 
     return {
         "name": full_name,
         "ssn_itin": ident.primary_tin,
-        "address_line1": address_line1,
-        "address_apt_suite": address_apt,
-        "address_city": address_city,
-        "address_state": address_state,
-        "address_zip": address_zip,
-        "foreign_country_name": foreign_country_name,
-        "foreign_province_county": foreign_province_county,
-        "foreign_postal_code": foreign_postal_code,
-        "period_from": f"01-01-{state.tax_year}",
-        "period_to": f"12-31-{state.tax_year}",
+        "address_line1": address["line1"],
+        "address_apt_suite": address["line2"],
+        "address_city": address["city"],
+        "address_state": address["state"],
+        "address_zip": address["zip"],
+        "foreign_country_name": address["country"],
+        "foreign_province_county": address["province"],
+        "foreign_postal_code": address["postal_code"],
+        "period_from": f"01/01/{state.tax_year}",
+        "period_to": f"12/31/{state.tax_year}",
         "line_1_amount_to_refund": _fmt_money(total_amount),
-        # Descriptive metadata only (not written to a PDF field — see the
-        # module docstring: f1_1[0] is the "Other (specify)" line for item
-        # q, unrelated to this claim, which instead checks item e below).
-        "line_3_tax_type": "FICA",
-        "line_4_explanation_irc_section": "IRC §3121(b)(19)",
         # Line 1 reason: item e — SS/Medicare/RRTA withheld in error,
         # employer will not adjust the overcollection.
         "line_1_reason_withheld_in_error": True,
@@ -223,17 +181,11 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         # return on which the erroneous FICA withholding was reported).
         "line_5_return_type_941": True,
         "line_5_employer_ein": state.income.employer_ein,
-        # Descriptive metadata only (not written to a PDF field). Line 3's
-        # 12 boxes (f1_20..f1_31) each want a single MM/DD/YYYY per-payment
-        # date; only annual W-2 box 4/6 totals are captured anywhere in
-        # state, never individual paycheck dates, so there is no correct
-        # per-slot value to fabricate. Cramming a "Jan-Dec" range into the
-        # first slot (the pre-audit behavior) misrepresents a single-date
-        # field and leaves items b-l inexplicably blank, so it was removed
-        # rather than kept.
-        "line_6_dates_withheld": f"01-01-{state.tax_year} through 12-31-{state.tax_year}",
-        "line_7_explanation_text": explanation,
-        "signature_name": full_name,
+        # Line 3 (payment dates) stays blank: a W-2 only has annual totals.
+        # Line 6 asks for the section a *penalty* is based on, so it stays blank too.
+        # Line 7: "None of the above reasons apply".
+        "line_7_none_of_the_above": True,
+        "line_8_explanation": explanation,
         "signature_phone": ident.daytime_phone,
         "_ss_amount": float(fica.incorrect_ss_withheld),
         "_medicare_amount": float(fica.incorrect_medicare_withheld),

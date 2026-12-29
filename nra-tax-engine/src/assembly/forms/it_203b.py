@@ -25,12 +25,7 @@ Line semantics (verified against the real form, not assumed):
          same as ``ny.ny_income_percentage`` (the blended AGI-level ratio
          used on IT-203 line 45), which also folds in 1042-S/FDAP
          allocation and can differ from the pure wage-day ratio.
-         Reproduces all three of ``allocate()``'s apportionment branches
-         (not just the day-ratio one) using ``ny.employer_in_ny``: when
-         the Schedule A employer isn't NY-based, ``allocate()`` zeroes out
-         NY-source wages regardless of the day ratio, so 1n must show 0
-         too or 1n × 1o would silently disagree with the real 1p amount.
-    1o  Wages to be allocated = total_w2_wages.
+    1o  Wages to be allocated = 1040-NR line 1a (treaty-exempt pay excluded).
     1p  NY-allocated wages, taken directly from ``ny.ny_source_wages``
         (independently computed by ``ny_source_allocator``) rather than
         recomputed as 1n × 1o here, to avoid rounding drift against the
@@ -53,6 +48,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.assembly.forms._common import full_name
+
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
 
@@ -68,39 +65,33 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
     # Matches ny_source_allocator.allocate()'s exact formula (all three
     # branches, including the non-NY-employer case) so 1n truly reflects
     # the ratio that produced ny.ny_source_wages (see docstring).
-    if not ny.employer_in_ny:
-        wage_pct = 0.0
-    elif ny.total_work_days > 0:
-        wage_pct = max(0.0, min(1.0, ny.ny_work_days / ny.total_work_days))
-    else:
-        wage_pct = 1.0
+    wage_pct = max(0.0, min(1.0, ny.ny_work_days / days_worked)) if days_worked else 0.0
 
     field_map = {
-        "name": f"{ident.first_name} {ident.last_name}".strip(),
+        "name": full_name(ident),
         "occupation": ident.occupation,
         "ssn": ident.primary_tin,
-        # Schedule A — job 1
-        "1a": str(total_days),
-        "1g": str(nonworking_days),
-        "1h": str(days_worked),
-        "1i": str(days_outside_ny),
-        "1j": "0",
-        "1k": str(days_outside_ny),
-        "1l": str(int(ny.ny_work_days)),
-        "1m": str(days_worked),
-        "1n": f"{wage_pct:.4f}",
-        "1o": f"{float(state.income.total_w2_wages):.0f}",
-        "1p": f"{float(ny.ny_source_wages):.0f}",
-        # Schedule B — living quarters maintained in NY
-        "days_in_ny": str(int(ny.days_in_ny)),
-        "_note": (
-            "Schedule A only completed for a single aggregate job (this "
-            "engine does not track per-employer allocation); the page-3 "
-            "continuation blocks for a 2nd/3rd job are blank. Schedule C "
-            "(college tuition itemized deduction) has no supporting "
-            "intake data and is left entirely blank."
-        ),
     }
+    # Schedule A is only for someone who earned the same wages partly inside and
+    # partly outside NY. With no work-day split, all wages are NY wages and the
+    # schedule stays blank.
+    if days_worked > 0:
+        field_map.update(
+            {
+                "1a": str(total_days),
+                "1g": str(nonworking_days),
+                "1h": str(days_worked),
+                "1i": str(days_outside_ny),
+                "1j": "0",
+                "1k": str(days_outside_ny),
+                "1l": str(int(ny.ny_work_days)),
+                "1m": str(days_worked),
+                "1n": f"{wage_pct:.4f}",
+                "1o": f"{float(state.tax.line_1a_compensation):.0f}",
+                "1p": f"{float(ny.ny_source_wages):.0f}",
+            }
+        )
+    field_map["days_in_ny"] = str(int(ny.days_in_ny))
 
     if int(ny.abode_months_in_year) >= 12:
         field_map["quarters_maintained_all_year"] = "/Yes"

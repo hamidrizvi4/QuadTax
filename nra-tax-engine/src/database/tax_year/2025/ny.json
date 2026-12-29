@@ -1,8 +1,7 @@
 {
-  "_description": "TY2025 New York State tax parameters. Used in the IT-203 (nonresident/part-year) pipeline. New York does NOT honor federal tax treaties — treaty-exempt income at the federal level is added back to NY taxable income (NY Publication 88). Source: NY Department of Taxation and Finance, NY Tax Law Article 22, IT-203 instructions for 2025.",
+  "_description": "TY2025 New York State tax parameters. Used in the IT-203 (nonresident/part-year) pipeline. New York starts from FEDERAL adjusted gross income and has no treaty add-back, so income exempt under a US treaty is exempt from NY tax too. Source: NY Department of Taxation and Finance, NY Tax Law Article 22, IT-203 instructions for 2025.",
   "_tax_year": 2025,
   "_source": "NY Tax Law §601; NYS DTF 2025 indexed amounts (subject to update upon NY release)",
-  "_status": "PLACEHOLDER — verify and refresh values upon NYS DTF release of TY2025 indexed figures",
   "brackets_single": [
     { "rate": 0.04,   "min": 0,        "up_to": 8500,    "base_tax": 0 },
     { "rate": 0.045,  "min": 8500,     "up_to": 11700,   "base_tax": 340 },
@@ -14,6 +13,30 @@
     { "rate": 0.103,  "min": 5000000,  "up_to": 25000000, "base_tax": 449929 },
     { "rate": 0.109,  "min": 25000000, "up_to": null,    "base_tax": 2509929 }
   ],
+  "brackets_qss": [
+    { "rate": 0.04,   "min": 0,        "up_to": 17150,   "base_tax": 0 },
+    { "rate": 0.045,  "min": 17150,    "up_to": 23600,   "base_tax": 686 },
+    { "rate": 0.0525, "min": 23600,    "up_to": 27900,   "base_tax": 976 },
+    { "rate": 0.055,  "min": 27900,    "up_to": 161550,  "base_tax": 1202 },
+    { "rate": 0.06,   "min": 161550,   "up_to": 323200,  "base_tax": 8553 },
+    { "rate": 0.0685, "min": 323200,   "up_to": 2155350, "base_tax": 18252 },
+    { "rate": 0.0965, "min": 2155350,  "up_to": 5000000, "base_tax": 143754 },
+    { "rate": 0.103,  "min": 5000000,  "up_to": 25000000, "base_tax": 418263 },
+    { "rate": 0.109,  "min": 25000000, "up_to": null,    "base_tax": 2478263 }
+  ],
+  "tax_table_max_taxable_income": 65000,
+  "supplemental_tax_agi_threshold": 107650,
+  "household_credit_single": {
+    "_note": "NY Tax Law §606(b), IT-203-I household credit table 1. Single filers only, not claimable as a dependent, federal AGI $28,000 or less. Applied BEFORE the income percentage (IT-203 line 39).",
+    "rows": [
+      { "agi_up_to": 5000,  "credit": 75 },
+      { "agi_up_to": 6000,  "credit": 60 },
+      { "agi_up_to": 7000,  "credit": 50 },
+      { "agi_up_to": 20000, "credit": 45 },
+      { "agi_up_to": 25000, "credit": 40 },
+      { "agi_up_to": 28000, "credit": 20 }
+    ]
+  },
   "standard_deduction": {
     "_note": "NY does not follow federal NRA restrictions — NY standard deduction is available to nonresident filers on IT-203 regardless of federal NRA status. NY uses domicile-based residency, not federal SPT.",
     "single": 8000,
@@ -34,14 +57,14 @@
     "nonresident_earnings_rate": 0.005
   },
   "residency_rules": {
-    "_note": "NY statutory residency: domiciled in NY OR maintains a permanent place of abode in NY for more than 11 months AND spends more than 183 days in NY. Student dormitories generally do NOT count as a permanent place of abode (Matter of Petition of Knight). NY does NOT honor federal SPT.",
-    "permanent_abode_min_months": 11,
+    "_note": "NY statutory residency: domiciled in NY OR maintains a permanent place of abode in NY for substantially all of the year (more than 10 months, TY2022 onward; previously 11) AND spends more than 183 days in NY. Student dormitories and any dwelling of a full-time undergraduate do NOT count. NY does NOT honor federal SPT.",
+    "permanent_abode_min_months": 10,
     "days_in_ny_threshold": 184,
     "student_dorm_exclusion_cite": "Matter of Petition of Knight, NY DTA 2002"
   },
   "treaty_conformity": {
-    "_note": "NY does NOT conform to federal tax treaties. Treaty-exempt federal wages/scholarships are added back to NY income on IT-203.",
-    "honors_federal_treaties": false,
-    "cite": "NY Publication 88, NY Tax Law §612"
+    "_note": "Treaty-exempt income never enters federal AGI, and NY has no modification adding it back. NY DTF: 'NYS complies with ALL tax treaties that the Internal Revenue Service uses' (International Scholars Workshop); NYS-50 extends a federal Form 8233 exemption to NY withholding.",
+    "honors_federal_treaties": true,
+    "cite": "NY Tax Law §612(a), §631; NYS-50"
   }
 }

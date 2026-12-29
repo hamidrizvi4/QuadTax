@@ -67,6 +67,12 @@ class TaxpayerIdentityState(BaseModel):
     )
     passport_number: str = Field(default="")
     passport_country: str = Field(default="", description="ISO2 country code.")
+    # Only printed on Form W-7 (filers without SSN and ITIN).
+    country_of_birth: str = Field(default="", description="ISO2 country code.")
+    sex: Literal["", "M", "F"] = ""
+    passport_expiration: str = Field(default="", description="ISO date (YYYY-MM-DD).")
+    visa_number: str = Field(default="", description="Number printed in red on the visa.")
+    visa_expiration: str = Field(default="", description="ISO date (YYYY-MM-DD).")
 
     us_address_line1: str = Field(default="")
     us_address_line2: str = Field(default="")
@@ -160,6 +166,22 @@ class ResidencyState(BaseModel):
     days_present_year_minus_2: int = Field(
         default=0, ge=0, le=366,
         description="Raw days physically present in the US during tax_year - 2.",
+    )
+
+    visa_type: str = Field(
+        default="",
+        description=(
+            "The filer's actual visa, straight from intake. Unlike "
+            "``exempt_visa_type`` L1 never clears it, so treaty, §871(c) and "
+            "Schedule OI item E logic must read this one."
+        ),
+    )
+    travel: List[dict] = Field(
+        default_factory=list,
+        description=(
+            "US stays as {'entry_date', 'exit_date'} ISO strings (exit_date "
+            "None = still here). Drives day counts and Schedule OI item G."
+        ),
     )
 
     exempt_visa_type: Optional[str] = Field(
@@ -313,6 +335,25 @@ class IncomeState(BaseModel):
         ),
     )
 
+    scholarship_eci_total: float = Field(
+        default=0.0,
+        ge=0.0,
+        description=(
+            "Taxable scholarship/fellowship received by an F/J/M/Q filer. "
+            "Effectively connected under IRC §871(c), so it is a SUBSET of "
+            "``eci_taxable_total``, reported via Schedule 1 line 8r."
+        ),
+    )
+    fdap_by_type: dict = Field(
+        default_factory=dict,
+        description="FDAP split by Schedule NEC line group (dividends, interest, royalties, other).",
+    )
+    exempt_interest_total: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="US bank-deposit interest, exempt for nonresidents under IRC §871(i)(2)(A).",
+    )
+
     exempt_scholarship_total: float = Field(
         default=0.0,
         ge=0.0,
@@ -360,6 +401,9 @@ class IncomeState(BaseModel):
     employer_ein: str = Field(
         default="",
         description="Primary employer's EIN, from intake or W-2 OCR. Used on Form 843.",
+    )
+    employer_address: str = Field(
+        default="", description="Primary employer's address in one line, from W-2 box c."
     )
 
 class TreatyState(BaseModel):
@@ -429,6 +473,15 @@ class TreatyState(BaseModel):
             "country_iso2, country_name, article_id, category, exempt_amount, "
             "rate_override, applies_after_saving_clause, requires_form_8833, explanation. "
             "Multi-article countries (China, India) will have multiple entries."
+        ),
+    )
+
+    prior_months_claimed: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description=(
+            "Months in earlier years the filer claimed this treaty benefit — "
+            "Schedule OI item L column (c). None = not asked."
         ),
     )
 
@@ -528,9 +581,8 @@ class FicaState(BaseModel):
 class NYTaxState(BaseModel):
     """L9 — New York state, NYC, and Yonkers tax results.
 
-    NY runs its own residency test (separate from federal SPT) and does NOT
-    honor federal tax treaties — federal treaty exemptions are added back to
-    NY taxable income.
+    NY runs its own residency test (separate from the federal SPT). It starts
+    from federal AGI, so treaty-exempt income stays exempt for NY.
     """
 
     residency_status: Literal["resident", "part_year", "nonresident", "pending"] = Field(
@@ -578,10 +630,14 @@ class NYTaxState(BaseModel):
     ny_income_percentage: float = Field(default=0.0, ge=0.0, le=1.0)
 
     ny_agi: float = Field(default=0.0, ge=0.0)
-    ny_treaty_addback: float = Field(default=0.0, ge=0.0)
-    ny_standard_deduction: float = Field(default=0.0, ge=0.0)
+    ny_standard_deduction: float = Field(
+        default=0.0, ge=0.0, description="Deduction used on line 33 (standard or itemized)."
+    )
+    ny_deduction_type: Literal["standard", "itemized"] = "standard"
     ny_taxable_income: float = Field(default=0.0, ge=0.0)
     ny_tax_resident_basis: float = Field(default=0.0, ge=0.0)
+    ny_household_credit: float = Field(default=0.0, ge=0.0)
+    ny_base_tax: float = Field(default=0.0, ge=0.0)
     ny_tax_apportioned: float = Field(default=0.0, ge=0.0)
     nyc_tax: float = Field(default=0.0, ge=0.0)
     yonkers_tax: float = Field(default=0.0, ge=0.0)
@@ -616,10 +672,29 @@ class TaxCalculatedState(BaseModel):
         ge=0.0,
         description=(
             "Adjusted Gross Income for the 1040-NR (line 11). For NRA students "
-            "this is gross wages + taxable FDAP, after treaty WAGE exemptions "
-            "(e.g. China Art 20(c)) but BEFORE the deduction on line 12. Written "
-            "authoritatively by L6 so form populators don't re-derive it."
+            "this is wages + taxable scholarship after treaty exemptions, BEFORE "
+            "the line 12 deduction. FDAP (Schedule NEC) is never part of it. "
+            "Written authoritatively by L6 so populators don't re-derive it."
         ),
+    )
+
+    line_1a_compensation: float = Field(
+        default=0.0, ge=0.0,
+        description="1040-NR line 1a/1z: compensation after treaty exemption, whole dollars.",
+    )
+    line_1k_treaty_exempt: float = Field(
+        default=0.0, ge=0.0,
+        description="1040-NR line 1k = Schedule OI item L(1)(e): all treaty-exempt income.",
+    )
+    line_8_scholarship: float = Field(
+        default=0.0, ge=0.0,
+        description="1040-NR line 8 (Schedule 1 line 8r): taxable scholarship after treaty exemption.",
+    )
+    net_fdap: float = Field(
+        default=0.0, ge=0.0, description="FDAP after treaty exemption — Schedule NEC line 13.",
+    )
+    net_fdap_by_type: dict = Field(
+        default_factory=dict, description="``net_fdap`` split by Schedule NEC line group.",
     )
 
     deduction_amount: float = Field(
@@ -628,7 +703,7 @@ class TaxCalculatedState(BaseModel):
         description=(
             "Amount on 1040-NR line 12 — the larger of itemized (Schedule A) or "
             "the standard deduction. For NRAs the standard deduction is $0 unless "
-            "the India treaty Article 21(2) applies ($15,000 single for TY2025)."
+            "the India treaty Article 21(2) applies ($15,750 single for TY2025)."
         ),
     )
 
@@ -695,10 +770,9 @@ class TaxCalculatedState(BaseModel):
     refund_or_owed: float = Field(
         default=0.0,
         description=(
-            "Final balance: total_withholding_credits - total_tax_liability. "
-            "Positive = refund due to the taxpayer. "
-            "Negative = additional tax owed. "
-            "Zero = no payment / no refund."
+            "Final balance: total_tax_liability - total_withholding_credits. "
+            "Positive = additional tax owed. Negative = refund due. Same "
+            "convention as ``ny.ny_refund_or_owed``."
         ),
     )
 
@@ -799,6 +873,10 @@ class ExtrasState(BaseModel):
     is_opt_cpt: bool = False
     had_digital_assets: bool = False
     can_be_claimed_as_dependent: bool = False
+    charitable_cash_gifts: float = Field(
+        default=0.0, ge=0.0,
+        description="Cash gifts to US charities — Schedule A (1040-NR) line 2.",
+    )
     was_married_on_last_day: bool = False
     made_estimated_federal_payments: bool = False
     estimated_federal_payment_amount: float = Field(default=0.0, ge=0.0)
@@ -810,6 +888,40 @@ class ExtrasState(BaseModel):
     )
     previous_return_year: Optional[int] = None
     previous_return_type: str = ""
+
+
+class SchoolState(BaseModel):
+    """The academic institution / exchange program — Form 8843 lines 5-6 or 9-10."""
+
+    name: str = ""
+    address: str = ""
+    phone: str = ""
+    director_name: str = Field(
+        default="", description="DSO/RO or academic director named on the I-20 / DS-2019."
+    )
+    director_address: str = Field(default="", description="Blank = same as the school's.")
+    director_phone: str = ""
+    is_undergraduate: bool = Field(
+        default=False,
+        description="Full-time undergraduates' housing never makes them NY residents.",
+    )
+    length_of_stay: str = Field(default="", description="Program length — Form W-7 line 6g.")
+
+
+class DeclarationsState(BaseModel):
+    """Yes/No statements printed on Schedule OI and Form 8843.
+
+    ``None`` means the filer was never asked: both boxes stay blank rather than
+    the engine answering a legal question on their behalf.
+    """
+
+    ever_us_citizen: Optional[bool] = None
+    ever_green_card_holder: Optional[bool] = None
+    applied_for_green_card: Optional[bool] = None
+    changed_visa_status: Optional[bool] = None
+    visa_change_details: str = ""
+    treaty_income_taxed_abroad: Optional[bool] = None
+    foreign_financial_account: Optional[bool] = None
 
 
 # ---------------------------------------------------------------------------
@@ -869,6 +981,15 @@ class ReturnStateObject(BaseModel):
         description="Miscellaneous intake answers from the frontend's extras step.",
     )
 
+    school: SchoolState = Field(
+        default_factory=SchoolState,
+        description="School or exchange program, from the I-20 / DS-2019.",
+    )
+    declarations: DeclarationsState = Field(
+        default_factory=DeclarationsState,
+        description="Yes/No statements the filer confirmed in intake.",
+    )
+
     # ── Pipeline-level constants ──────────────────────────────────────
     tax_year: int = Field(
         default=2025,
@@ -905,6 +1026,15 @@ class ReturnStateObject(BaseModel):
         ),
     )
 
+    notices: List[str] = Field(
+        default_factory=list,
+        description=(
+            "Things the filer should know that do NOT make the generated forms "
+            "wrong (e.g. an attachment to add by hand). Unlike "
+            "``requires_human_review`` these never block assembly."
+        ),
+    )
+
     # ── Withholding reconciliation report (Phase 2) ───────────────────
     withholding_report: dict = Field(
         default_factory=dict,
@@ -923,7 +1053,7 @@ class ReturnStateObject(BaseModel):
     sch_a: dict = Field(
         default_factory=dict,
         description=(
-            "NRA Schedule A result: state_local_income_tax (capped at $10k), "
+            "NRA Schedule A result: state_local_income_tax (after the SALT cap), "
             "charitable_cash, charitable_noncash, casualty_disaster_loss, "
             "other_itemized, total, disallowed_items[]. Populated by "
             ":func:`src.functions.sch_a_nra.compute_sch_a_nra`."

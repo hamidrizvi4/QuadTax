@@ -2,12 +2,11 @@
 
 Usage::
 
-    python -m src.cli generate --intake-json sample.json --output packet/
+    python -m src.cli generate --intake-json intake.json --output packet/ w2.pdf i94.pdf ...
 
-Reads an intake JSON file describing the filer's documents and MCQ
-answers, runs the full L1→L9 pipeline, populates per-form field maps
-or PDFs into ``packet/forms/``, and assembles the federal / NY / FICA
-mailing packets in ``packet/``.
+Reads the documents (any order, any type), prefills the intake from them, applies
+the answers in ``intake.json`` (same shape as the API's IntakePayload; only the
+values you want to add or change), runs the pipeline and writes the packets.
 """
 
 from __future__ import annotations
@@ -19,51 +18,65 @@ import sys
 from pathlib import Path
 from typing import Any, Dict
 
-from src.assembly.form_populator import FormPopulator
 from src.assembly.mailing_packager import MailingPackager
-from src.intake.ocr_parser import DocumentParser
+from src.intake.document_extractor import DocumentExtractor, OcrResult
+from src.intake.intake_schema import IntakePayload
+from src.intake.mcq_router import MCQRouter
+from src.intake.prefill import build_draft, missing_fields
 from src.orchestrator.engine import TaxEngine
 
 logger = logging.getLogger(__name__)
 
 
+def _overlay(base: Dict[str, Any], changes: Dict[str, Any]) -> Dict[str, Any]:
+    for key, value in changes.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _overlay(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
 def cmd_generate(args: argparse.Namespace) -> int:
-    intake_path = Path(args.intake_json).expanduser().resolve()
     out_dir = Path(args.output).expanduser().resolve()
     forms_dir = out_dir / "forms"
-    forms_dir.mkdir(parents=True, exist_ok=True)
+    if forms_dir.exists() and any(forms_dir.iterdir()):
+        # Packets merge everything in forms/: never mix two people's returns.
+        print(f"{forms_dir} already contains a return. Choose an empty --output folder.")
+        return 2
 
-    intake: Dict[str, Any] = json.loads(intake_path.read_text(encoding="utf-8"))
-
-    # Pull document paths and parse them via OCR.
-    i94_text = _ocr_or_empty(intake.get("i94_file"))
-    w2_texts = [_ocr_or_empty(p) for p in intake.get("w2_files", [])]
-    f1042s_texts = [_ocr_or_empty(p) for p in intake.get("form_1042s_files", [])]
-
-    mcq = intake.get("mcq_answers", {})
-    # Ensure tax_year is present; default to 2025.
-    mcq.setdefault("tax_year", args.tax_year)
-
-    # Run the pipeline.
-    engine = TaxEngine()
-    pdf_paths, state = engine.run_full_pipeline(
-        i94_ocr_text=i94_text,
-        w2_ocr_texts=w2_texts,
-        form_1042s_ocr_texts=f1042s_texts,
-        mcq_answers=mcq,
+    paths = [Path(p).expanduser() for p in args.documents]
+    documents = (
+        DocumentExtractor().extract_files([(p.read_bytes(), p.name) for p in paths], args.tax_year)
+        if paths
+        else OcrResult()
     )
+    for report in documents.files:
+        print(f"{report.filename}: {report.label} [{report.status}] {' '.join(report.messages)}")
 
-    # Re-populate forms into the requested forms_dir so we can package from a
-    # known location (the engine's default outputs/ may differ).
-    populator = FormPopulator(
-        templates_dir=str(forms_dir.parent / "templates"),
-        outputs_dir=str(forms_dir),
-        tax_year=state.tax_year,
+    draft = build_draft(documents, args.tax_year).intake.model_dump()
+    answers = json.loads(Path(args.intake_json).read_text("utf-8")) if args.intake_json else {}
+    intake = IntakePayload.model_validate(_overlay(draft, answers))
+    missing = missing_fields(documents, intake)
+    if missing:
+        print("Missing information. Add it to --intake-json:")
+        for field in missing:
+            print(f"  {field.path}: {field.label}")
+        return 2
+
+    router = MCQRouter()
+    _, state = TaxEngine(force_assembly=args.force).run_full_pipeline(
+        i94_ocr_text="",
+        w2_ocr_texts=[],
+        form_1042s_ocr_texts=[],
+        mcq_answers=router.to_mcq_answers(intake),
+        initial_state=router.populate_state(intake),
+        documents=documents,
+        output_dir=str(forms_dir),
     )
-    populator.generate_filing_package(state, output_dir=str(forms_dir))
-
-    packager = MailingPackager(tax_year=state.tax_year)
-    package = packager.assemble(state, forms_dir=forms_dir, output_dir=out_dir)
+    package = MailingPackager(tax_year=state.tax_year).assemble(
+        state, forms_dir=forms_dir, output_dir=out_dir
+    )
 
     summary_path = out_dir / "summary.json"
     summary = {
@@ -75,7 +88,7 @@ def cmd_generate(args: argparse.Namespace) -> int:
             state.fica.incorrect_ss_withheld + state.fica.incorrect_medicare_withheld
         ),
         "forms_required": list(state.forms_required),
-        "completed_layers": list(state.completed_layers),
+        "notices": state.notices,
         "package": package.to_dict(),
     }
     summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
@@ -89,18 +102,6 @@ def cmd_generate(args: argparse.Namespace) -> int:
     return 0
 
 
-def _ocr_or_empty(path_str: str | None) -> str:
-    if not path_str:
-        return ""
-    path = Path(path_str).expanduser().resolve()
-    if not path.exists():
-        logger.warning("Document %s not found; skipping OCR.", path)
-        return ""
-    parser = DocumentParser()
-    data = path.read_bytes()
-    return parser.parse_file(data, path.name)
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m src.cli",
@@ -109,7 +110,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     g = sub.add_parser("generate", help="Run the full pipeline and assemble mail packets.")
-    g.add_argument("--intake-json", required=True, help="Path to the intake JSON.")
+    g.add_argument("documents", nargs="*", help="W-2, 1042-S, 1099, I-94, passport, I-20 ...")
+    g.add_argument("--intake-json", help="Answers no document contains.")
+    g.add_argument("--force", action="store_true", help="Accept all human-review reasons.")
     g.add_argument("--output", required=True, help="Output directory.")
     g.add_argument("--tax-year", type=int, default=2025)
     g.set_defaults(func=cmd_generate)

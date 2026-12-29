@@ -4,17 +4,15 @@ Extracts strict box values from W-2, 1042-S, and 1099-* documents via an LLM
 operating in structured-output mode, then hands those typed values to the
 deterministic :class:`IncomeCodeMapper` and :class:`WithholdingReconciler`.
 
-Phase 2 changes:
-    * Added 1099-INT / 1099-DIV / 1099-B / 1099-MISC parsing.
-    * Withholding totals are now computed by :func:`reconcile` and stored
-      on ``IncomeState`` for downstream consumption.
-    * 1042-S parsing captures the chapter indicator (Ch 3 vs Ch 4).
+Normal flow: the caller passes ``documents`` — the extraction the filer already
+reviewed on screen — and no LLM runs here. The ``*_ocr_texts`` arguments serve
+callers that only have raw text.
 """
 
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any, List, Literal, Optional
+from typing import TYPE_CHECKING, Any, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -30,6 +28,11 @@ from src.functions.withholding_reconciler import (
 from src.llm_config import PRIMARY_MODEL, SECONDARY_MODEL, get_openai_client
 
 if TYPE_CHECKING:
+    from src.intake.document_extractor import (
+        Form1042SExtracted,
+        OcrResult,
+        W2Extracted,
+    )
     from src.orchestrator.state import ReturnStateObject
 
 
@@ -56,6 +59,7 @@ class W2Data(BaseModel):
     box_18_local_wages: float = Field(default=0.0, description="Box 18: Local wages, tips, etc.")
     box_19_local_income_tax: float = Field(default=0.0, description="Box 19: Local income tax")
     box_20_locality_name: str = Field(default="", description="Box 20: Locality name (e.g., NYC)")
+    box_15_state: str = Field(default="", description="Box 15: two-letter state code")
 
 
 class Form1042SData(BaseModel):
@@ -63,8 +67,8 @@ class Form1042SData(BaseModel):
 
     box_1_income_code: int = Field(description="Box 1: Income code (2-digit integer)")
     box_2_gross_income: float = Field(description="Box 2: Gross income")
-    box_3a_exemption_rate: float = Field(description="Box 3a: Exemption Code/Rate")
-    box_3b_exemption_code: str = Field(description="Box 3b: Exemption Code")
+    box_3a_exemption_code: str = Field(default="", description="Box 3a: Chapter 3 exemption code")
+    box_3b_tax_rate: float = Field(default=0.0, description="Box 3b: Chapter 3 tax rate")
     box_7a_fed_withheld: float = Field(description="Box 7a: Federal tax withheld")
     chapter_indicator: int = Field(
         default=3,
@@ -75,19 +79,36 @@ class Form1042SData(BaseModel):
 class Form1099Data(BaseModel):
     """Generic 1099-{INT,DIV,B,MISC} extraction."""
 
-    form_kind: Literal["INT", "DIV", "B", "MISC"]
+    form_kind: str = Field(description="INT, DIV, B, MISC, NEC, ...")
     gross_amount: float = Field(default=0.0)
     fed_withholding: float = Field(default=0.0, description="Federal income tax withheld (box 4).")
+
+
+_NO_INCOME_TAX_STATES = {"AK", "FL", "NV", "NH", "SD", "TN", "TX", "WA", "WY"}
+
+
+def _w2_from_document(w: "W2Extracted") -> W2Data:
+    return W2Data(**{name: getattr(w, name) for name in W2Data.model_fields})
+
+
+def _1042s_from_document(f: "Form1042SExtracted") -> Form1042SData:
+    return Form1042SData(
+        box_1_income_code=f.income_code,
+        box_2_gross_income=f.gross_income,
+        box_3a_exemption_code=f.exemption_code,
+        box_3b_tax_rate=f.exemption_rate,
+        # Box 10 is the credit the filer may claim: 7a plus tax withheld by other
+        # agents, minus overwithheld tax already repaid.
+        box_7a_fed_withheld=f.total_withholding_credit or f.fed_withheld,
+        chapter_indicator=f.chapter_indicator,
+    )
 
 
 class IncomeAgent:
     """LLM-powered agent for income classification."""
 
     def __init__(self, llm_client: Any = None, secondary_llm_client: Any = None):
-        if llm_client is None:
-            self.llm_client = get_openai_client()
-        else:
-            self.llm_client = llm_client
+        self.llm_client = llm_client
         self.secondary_llm_client = secondary_llm_client
 
     def _parse(self, schema, system_prompt: str, user_text: str):
@@ -95,7 +116,7 @@ class IncomeAgent:
         return _extraction_cache.get_or_call(
             cache_key,
             lambda: safe_parse(
-                primary_client=self.llm_client,
+                primary_client=self.llm_client or get_openai_client(),
                 primary_model=PRIMARY_MODEL,
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -154,6 +175,7 @@ class IncomeAgent:
         is_qualified_expense: bool,
         current_state: "ReturnStateObject",
         form_1099_ocr_texts: Optional[List[str]] = None,
+        documents: Optional["OcrResult"] = None,
     ) -> "ReturnStateObject":
         """Parse documents, route 1042-S to ECI/FDAP/EXCLUDED, reconcile withholding."""
         form_1099_ocr_texts = form_1099_ocr_texts or []
@@ -187,6 +209,18 @@ class IncomeAgent:
             [f"1099 OCR Text:\n{f_text}" for f_text in form_1099_ocr_texts],
         )
 
+        if documents is not None:
+            parsed_w2s.extend(_w2_from_document(w) for w in documents.w2s)
+            parsed_1042s.extend(_1042s_from_document(f) for f in documents.form_1042s)
+            parsed_1099s.extend(
+                Form1099Data(
+                    form_kind=f.form_kind,
+                    gross_amount=f.gross_amount,
+                    fed_withholding=f.fed_withholding,
+                )
+                for f in documents.form_1099s
+            )
+
         # --- W-2 aggregation ----------------------------------------------
         total_w2_wages = sum(w2.box_1_wages for w2 in parsed_w2s)
 
@@ -196,6 +230,9 @@ class IncomeAgent:
         routed_eci = 0.0
         routed_fdap = 0.0
         routed_excluded = 0.0
+        scholarship_eci = 0.0
+        exempt_interest = 0.0
+        fdap_by_type = {"dividends": 0.0, "interest": 0.0, "royalties": 0.0, "other": 0.0}
 
         for entry in parsed_1042s:
             total_1042s_gross += entry.box_2_gross_income
@@ -204,14 +241,46 @@ class IncomeAgent:
                 gross_amount=entry.box_2_gross_income,
                 requires_services=requires_services,
                 is_qualified_expense=is_qualified_expense,
+                visa_type=current_state.residency.visa_type or "F-1",
             )
             amount = result["taxable_amount"]
             if result["category"] == "ECI":
                 routed_eci += amount
+                if result["bucket"] == "scholarship":
+                    scholarship_eci += amount
             elif result["category"] == "FDAP":
                 routed_fdap += amount
-            elif result["category"] == "EXCLUDED":
-                routed_excluded += amount
+                fdap_by_type[result["bucket"]] += amount
+            elif entry.box_1_income_code in (22, 29):
+                exempt_interest += entry.box_2_gross_income
+            elif entry.box_1_income_code == 16:
+                routed_excluded += entry.box_2_gross_income
+
+        # --- 1099 routing -------------------------------------------------
+        for entry_1099 in parsed_1099s:
+            kind, amount = entry_1099.form_kind.upper(), entry_1099.gross_amount
+            if kind == "INT":
+                # Bank interest: exempt for nonresidents, §871(i)(2)(A).
+                exempt_interest += amount
+            elif kind == "DIV":
+                routed_fdap += amount
+                fdap_by_type["dividends"] += amount
+                current_state.notices.append(
+                    f"Dividends of ${amount:,.2f} are taxed at the full 30% on Schedule NEC. "
+                    "Many tax treaties lower this to 10-25%; QuadTax does not apply treaty "
+                    "dividend rates yet, so check IRS Publication 901, Table 1."
+                )
+            elif amount > 0:
+                current_state.requires_human_review.append(
+                    f"Form 1099-{kind or '?'} income of ${amount:,.2f} (stock sales, freelance "
+                    "or other income) is not supported by QuadTax. A tax professional should "
+                    "add it to this return."
+                )
+        if exempt_interest > 0:
+            current_state.notices.append(
+                f"US bank interest of ${exempt_interest:,.2f} is tax-free for nonresidents "
+                "(IRC §871(i)), so it does not appear on your return."
+            )
 
         # --- Withholding reconciliation -----------------------------------
         report = reconcile(
@@ -225,6 +294,7 @@ class IncomeAgent:
                     box_19_local_income_tax=w.box_19_local_income_tax,
                     box_18_local_wages=w.box_18_local_wages,
                     box_20_locality_name=w.box_20_locality_name,
+                    box_15_state=w.box_15_state,
                 )
                 for w in parsed_w2s
             ],
@@ -258,6 +328,24 @@ class IncomeAgent:
         current_state.income.eci_taxable_total = total_w2_wages + routed_eci
         current_state.income.fdap_taxable_total = routed_fdap
         current_state.income.exempt_scholarship_total = routed_excluded
+        current_state.income.scholarship_eci_total = scholarship_eci
+        current_state.income.fdap_by_type = fdap_by_type
+        current_state.income.exempt_interest_total = exempt_interest
+        if documents is not None and documents.w2s:
+            main_job = max(documents.w2s, key=lambda w: w.box_1_wages)
+            current_state.income.employer_name = (
+                current_state.income.employer_name or main_job.employer_name
+            )
+            current_state.income.employer_ein = (
+                current_state.income.employer_ein or main_job.employer_ein
+            )
+            current_state.income.employer_address = main_job.employer_address
+        for code in sorted({w.box_15_state.strip().upper() for w in parsed_w2s} - {"", "NY"}):
+            if code not in _NO_INCOME_TAX_STATES:
+                current_state.notices.append(
+                    f"Your W-2 shows wages in {code}. You may also need a {code} state return, "
+                    "which QuadTax does not prepare."
+                )
 
         current_state.income.total_w2_withholding = float(report.federal_w2)
         current_state.income.total_1042s_withholding = float(

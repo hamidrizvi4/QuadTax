@@ -15,6 +15,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.assembly.forms._common import (
+    date_mdy,
+    foreign_address,
+    join_nonempty,
+    mailing_address,
+)
+from src.database.countries import country_name
+
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
 
@@ -36,58 +44,36 @@ def _fmt_comb_date(iso_date: str | None) -> str:
     return f"{month}{day}{year}"
 
 
+def _city_line(address: dict) -> str:
+    """"City or town, state or province, and country. Include ZIP or postal code"."""
+    region = f"{address['state'] or address['province']} {address['zip'] or address['postal_code']}"
+    return join_nonempty(address["city"], region.strip(), address["country"])
+
+
 _REASON_LETTERS = ["a", "b", "c", "d", "e", "f", "g", "h"]
 
 
 def compute_field_map(state: "ReturnStateObject") -> dict:
     ident = state.identity
 
-    # The specific applied treaty benefit (if any) that actually triggers
-    # Form 8833 — reason "a" needs THAT benefit's country/article, not the
-    # TreatyState scalar "primary (largest-exemption)" fields, which can
-    # point at a different article for multi-article-treaty countries
-    # (e.g. a filer with both a China Art. 20(b) scholarship exemption and
-    # a smaller Art. 20(c) wage exemption, only one of which needs 8833).
-    treaty_8833_benefit = next(
-        (b for b in state.treaty.applied_benefits if b.get("requires_form_8833")),
-        None,
-    )
+    mail = mailing_address(ident)
+    home = foreign_address(ident)
 
-    reason_code = "f"  # NRA student/professor — default
-    if treaty_8833_benefit is not None:
-        reason_code = "a"  # NRA required to obtain ITIN to claim treaty benefit
-    elif not (state.residency.exempt_visa_type or "").startswith(("F", "J", "M", "Q")):
-        reason_code = "b"  # NRA filing a US tax return (generic)
-
+    # Every applicant here files a Form 1040-NR with the W-7: reason "f" for a
+    # student, professor or researcher, "b" for anyone else. (Reason "a" is for
+    # an ITIN needed to claim a treaty benefit without filing a return.)
+    visa = state.residency.visa_type or state.residency.exempt_visa_type or ""
+    reason_code = "f" if visa.startswith(("F", "J", "M", "Q")) else "b"
     is_renewal = bool((state.itin_eligibility or {}).get("is_renewal", False))
+    reason_map = {f"reason_{letter}": letter == reason_code for letter in _REASON_LETTERS}
 
-    reason_map = {f"reason_{letter}": (letter == reason_code) for letter in _REASON_LETTERS}
-    if reason_code == "a":
-        # Form W-7's own printed instructions for box a are unconditional:
-        # "Nonresident alien required to get an ITIN to claim tax treaty
-        # benefit (you must also check and complete box h (see
-        # instructions))" — verified against the real extracted PDF text.
-        # We check box h here since that's derivable from the same
-        # reason-a determination, but deliberately do NOT fill in box h's
-        # free-text "Other" explanation (f1_04 on the real PDF): that line
-        # wants a specific numbered IRS "Exception" category (e.g.
-        # "Exception 1(d)"), which this engine does not compute, and
-        # guessing one risks asserting a legal exception the filer may not
-        # actually qualify for. A human preparer must complete that line.
-        reason_map["reason_h"] = True
-
-    treaty_country = ""
-    treaty_article = ""
-    if reason_code == "a" and treaty_8833_benefit is not None:
-        treaty_country = (
-            treaty_8833_benefit.get("country_iso2")
-            or state.treaty.country
-            or ident.country_of_tax_residence
-            or ""
-        )
-        treaty_article = (
-            treaty_8833_benefit.get("article_id") or state.treaty.article_number or ""
-        )
+    # "Additional information for a and f: Enter treaty country and article number"
+    benefit = max(
+        state.treaty.applied_benefits, key=lambda b: b.get("exempt_amount", 0.0), default=None
+    )
+    claims_treaty = reason_code == "f" and benefit is not None
+    treaty_country = country_name(benefit["country_iso2"]) if claims_treaty else ""
+    treaty_article = benefit["article_id"] if claims_treaty else ""
 
     # Line 6e "Have you previously received an ITIN or an IRSN?" — this
     # engine only ever attaches Form W-7 when itin_eligibility.needs_w7 is
@@ -122,33 +108,27 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         # dedicated birth-name field to detect that — re-asserting the
         # current name here would misrepresent "no change" as "here is
         # your birth name."
-        "mailing_address_line1": ident.us_address_line1,
-        "mailing_city_state_zip": f"{ident.us_city}, {ident.us_state} {ident.us_zip}".strip(", "),
-        "foreign_address_line1": ident.foreign_address_line1,
-        "foreign_address_country": ident.foreign_country,
+        "mailing_address_line1": f"{mail['line1']} {mail['line2']}".strip(),
+        "mailing_city_state_zip": _city_line(mail),
+        "foreign_address_line1": f"{home['line1']} {home['line2']}".strip(),
+        "foreign_city_country": _city_line(home),
         "birth_date": _fmt_comb_date(ident.date_of_birth),
-        # No dedicated "country of birth" field exists in state (only
-        # foreign residence country, citizenship, and tax-residence
-        # country) — foreign_country is reused here as the best available
-        # proxy. Usually correct for this product's typical filer
-        # (international student/scholar whose home address matches their
-        # birth country) but can diverge for naturalized citizens or
-        # filers whose foreign correspondence address isn't their
-        # birthplace. Flagged as a known data-model gap, not fixed here
-        # since no better-justified source exists.
-        "country_of_birth": ident.foreign_country,
-        "country_of_citizenship": ident.country_of_citizenship,
-        # Line 6c "Type of U.S. visa (if any), number, and expiration
-        # date" is a single combined text field on the real PDF; we only
-        # have the visa category (e.g. "F-1"), not its number/expiration,
-        # so only the category is written — partial-but-real data rather
-        # than a fabricated number/date.
-        "visa_type": state.residency.exempt_visa_type or "",
+        "country_of_birth": country_name(ident.country_of_birth),
+        "sex_male": ident.sex == "M",
+        "sex_female": ident.sex == "F",
+        "country_of_citizenship": country_name(ident.country_of_citizenship),
+        # Line 6c: type of visa, number and expiration date in one box.
+        "visa_type": join_nonempty(visa, ident.visa_number, date_mdy(ident.visa_expiration)),
         # Line 6d "Date of entry into the United States" — real 8-cell
         # comb field, same MMDDYYYY format as birth_date.
         "us_entry_date": _fmt_comb_date(state.residency.first_us_entry_date),
         "passport_number": ident.passport_number,
-        "passport_country": ident.passport_country,
+        "passport_country": country_name(ident.passport_country),
+        "passport_expiration": _fmt_comb_date(ident.passport_expiration),
+        # Line 6g — school or employer, its city and state, and the length of stay.
+        "school_name": state.school.name,
+        "school_city_state": ", ".join(p.strip() for p in state.school.address.split(",")[-2:]),
+        "school_length_of_stay": state.school.length_of_stay,
         # Line 6d "Identification document(s) submitted" — this engine
         # only ever collects passport data (no driver's license/USCIS
         # document intake), so the Passport checkbox is checked exactly
@@ -156,10 +136,9 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         # three checkboxes (driver's license/State ID, USCIS
         # documentation, Other) have no backing data and are left unset.
         "id_doc_passport": bool(ident.passport_number),
-        "applicant_signature_name": f"{ident.first_name} {ident.last_name}".strip(),
         "applicant_phone": ident.daytime_phone,
-        "treaty_country_when_reason_a": treaty_country,
-        "treaty_article_when_reason_a": treaty_article,
+        "treaty_country": treaty_country,
+        "treaty_article": treaty_article,
         "previously_received_itin_no": not is_renewal,
         "previously_received_itin_yes": is_renewal,
         "prior_itin_group1": prior_itin_digits[0:3] if has_prior_itin else "",

@@ -60,6 +60,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, List
 
+from src.database.countries import country_name
+
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
 
@@ -84,7 +86,7 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         ident.foreign_city,
         ident.foreign_state_province,
         ident.foreign_postal_code,
-        ident.foreign_country,
+        country_name(ident.foreign_country),
     )
     us_address = _format_address(
         ident.us_address_line1,

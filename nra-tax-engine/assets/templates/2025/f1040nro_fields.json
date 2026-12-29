@@ -16,17 +16,69 @@
     {
       "country": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow1[0].f1_27[0]",
       "article": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow1[0].f1_28[0]",
-      "amount_this_year": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow1[0].f1_30[0]"
+      "amount_this_year": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow1[0].f1_30[0]",
+      "months_prior_years": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow1[0].f1_29[0]"
     },
     {
       "country": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow2[0].f1_31[0]",
       "article": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow2[0].f1_32[0]",
-      "amount_this_year": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow2[0].f1_34[0]"
+      "amount_this_year": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow2[0].f1_34[0]",
+      "months_prior_years": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow2[0].f1_33[0]"
     },
     {
       "country": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow3[0].f1_35[0]",
       "article": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow3[0].f1_36[0]",
-      "amount_this_year": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow3[0].f1_38[0]"
+      "amount_this_year": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow3[0].f1_38[0]",
+      "months_prior_years": "form1040-NR[0].Page1[0].LineL1_Table[0].BodyRow3[0].f1_37[0]"
     }
-  ]
+  ],
+  "item_C_applied_green_card_yes": "form1040-NR[0].Page1[0].c1_1[0]",
+  "item_C_applied_green_card_no": "form1040-NR[0].Page1[0].c1_1[1]",
+  "item_D1_us_citizen_yes": "form1040-NR[0].Page1[0].c1_2[0]",
+  "item_D1_us_citizen_no": "form1040-NR[0].Page1[0].c1_2[1]",
+  "item_D2_green_card_yes": "form1040-NR[0].Page1[0].c1_3[0]",
+  "item_D2_green_card_no": "form1040-NR[0].Page1[0].c1_3[1]",
+  "item_F_changed_visa_yes": "form1040-NR[0].Page1[0].c1_4[0]",
+  "item_F_changed_visa_no": "form1040-NR[0].Page1[0].c1_4[1]",
+  "item_F_change_details": "form1040-NR[0].Page1[0].f1_6[0]",
+  "item_G_travel_rows": [
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow1[0].f1_7[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow1[0].f1_8[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow2[0].f1_9[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow2[0].f1_10[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow3[0].f1_11[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow3[0].f1_12[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow4[0].f1_13[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table1[0].BodyRow4[0].f1_14[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow1[0].f1_15[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow1[0].f1_16[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow2[0].f1_17[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow2[0].f1_18[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow3[0].f1_19[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow3[0].f1_20[0]"
+    },
+    {
+      "entered": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow4[0].f1_21[0]",
+      "departed": "form1040-NR[0].Page1[0].LineG_Table2[0].BodyRow4[0].f1_22[0]"
+    }
+  ],
+  "item_J_trust_no": "form1040-NR[0].Page1[0].c1_7[1]",
+  "item_K_compensation_250k_yes": "form1040-NR[0].Page1[0].c1_9[0]",
+  "item_K_compensation_250k_no": "form1040-NR[0].Page1[0].c1_9[1]",
+  "item_L2_taxed_abroad_yes": "form1040-NR[0].Page1[0].c1_11[0]",
+  "item_L2_taxed_abroad_no": "form1040-NR[0].Page1[0].c1_11[1]",
+  "item_L3_competent_authority_no": "form1040-NR[0].Page1[0].c1_12[1]"
 }

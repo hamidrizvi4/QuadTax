@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Dict
 
 from src.functions import ny_residency, ny_source_allocator
 from src.functions.ny_tax_math import NYTaxCalculator
+from src.functions.tax_math import round_dollar
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
@@ -54,45 +55,37 @@ class NYAgent:
             moved_out_of_ny_mid_year=intake.get("moved_out_of_ny_mid_year", False),
             nyc_address=intake.get("nyc_address", False),
             yonkers_address=intake.get("yonkers_address", False),
+            is_undergraduate=current_state.school.is_undergraduate,
         )
 
         # --- Step 2: NY-source allocation (for nonresidents) --------------
         allocation = ny_source_allocator.allocate(
-            total_w2_wages=current_state.income.total_w2_wages,
+            total_w2_wages=current_state.tax.line_1a_compensation,
             ny_work_days=intake.get("ny_work_days", 0),
             total_work_days=intake.get("total_work_days", 0),
             employer_in_ny=intake.get("employer_in_ny", True),
-            total_1042s_gross=current_state.income.total_1042s_gross,
+            total_1042s_gross=current_state.tax.line_8_scholarship,
             institution_1042s_in_ny=intake.get("institution_1042s_in_ny", True),
         )
 
         # --- Step 3: NY tax math ------------------------------------------
-        # The treaty exemption that NY adds back excludes the India Article 21(2)
-        # standard-deduction equivalent (which is not a treaty wage exemption).
-        treaty_addback = sum(
-            float(b.get("exempt_amount", 0.0))
-            for b in current_state.treaty.applied_benefits
-            if not (b.get("country_iso2") == "IN" and b.get("article_id") == "21(2)")
-        )
-        # Federal AGI on 1040-NR is POST-treaty (line 1k subtracted): gross wages
-        # minus the wage-category treaty exemption. NY then adds the same amount
-        # back via the federal-modifications line.
-        federal_agi = max(
-            0.0,
-            float(current_state.income.total_w2_wages)
-            + float(current_state.income.fdap_taxable_total)
-            - treaty_addback,
-        )
-
         ny_source_income = allocation.ny_source_wages + allocation.ny_source_1042s_gross
+
+        # NY lets a filer itemize only after itemizing federally, and strips the
+        # state/local income tax back out (Form IT-203-D line 9).
+        sch_a = current_state.sch_a or {}
+        ny_itemized = float(sch_a.get("total", 0.0)) - float(
+            sch_a.get("state_local_income_tax", 0.0)
+        )
 
         ny_calc = NYTaxCalculator(tax_year=current_state.tax_year)
         ny_result = ny_calc.compute(
-            federal_agi=federal_agi,
-            federal_treaty_exemption=treaty_addback,
+            federal_agi=current_state.tax.agi,
             ny_source_income=ny_source_income,
             ny_residency_status=residency.status,
             filing_status=current_state.identity.filing_status,
+            itemized_deduction=ny_itemized,
+            can_be_claimed_as_dependent=current_state.extras.can_be_claimed_as_dependent,
             nyc_resident=residency.nyc_resident,
             yonkers_resident=residency.yonkers_resident,
         )
@@ -124,21 +117,20 @@ class NYAgent:
         ny_state.ny_income_percentage = float(ny_result.ny_income_percentage)
 
         ny_state.ny_agi = float(ny_result.ny_agi)
-        ny_state.ny_treaty_addback = float(ny_result.ny_treaty_addback)
         ny_state.ny_standard_deduction = float(ny_result.ny_standard_deduction)
         ny_state.ny_taxable_income = float(ny_result.ny_taxable_income)
         ny_state.ny_tax_resident_basis = float(ny_result.ny_tax_resident_basis)
+        ny_state.ny_deduction_type = ny_result.ny_deduction_type  # type: ignore[assignment]
+        ny_state.ny_household_credit = float(ny_result.ny_household_credit)
+        ny_state.ny_base_tax = float(ny_result.ny_base_tax)
         ny_state.ny_tax_apportioned = float(ny_result.ny_tax_apportioned)
         ny_state.nyc_tax = float(ny_result.nyc_tax)
         ny_state.yonkers_tax = float(ny_result.yonkers_tax)
         ny_state.total_ny_state_local = float(ny_result.total_ny_state_local)
 
-        ny_state.ny_withholding = float(
-            (current_state.withholding_report or {}).get("state_income_tax_w2", 0.0)
-        )
-        ny_state.nyc_withholding = float(
-            (current_state.withholding_report or {}).get("local_income_tax_w2", 0.0)
-        )
+        report = current_state.withholding_report or {}
+        ny_state.ny_withholding = float(round_dollar(report.get("ny_income_tax_w2", report.get("state_income_tax_w2", 0.0))))
+        ny_state.nyc_withholding = float(round_dollar(report.get("local_income_tax_w2", 0.0)))
         ny_state.ny_refund_or_owed = (
             ny_state.total_ny_state_local
             - ny_state.ny_withholding
@@ -146,17 +138,21 @@ class NYAgent:
         )
 
         # --- Step 5: Forms required --------------------------------------
-        if residency.status == "nonresident":
-            for form in ("IT-203", "IT-203-B"):
-                if form not in current_state.forms_required:
-                    current_state.forms_required.append(form)
-        elif residency.status == "part_year":
-            for form in ("IT-203", "IT-203-B"):
+        if residency.status in ("nonresident", "part_year"):
+            # IT-203-B only has something to say about a NY home or split work days.
+            needs_203b = ny_state.abode_months_in_year > 0 or ny_state.total_work_days > 0
+            for form in ("IT-203", "IT-203-B") if needs_203b else ("IT-203",):
                 if form not in current_state.forms_required:
                     current_state.forms_required.append(form)
         else:  # resident
-            if "IT-201" not in current_state.forms_required:
-                current_state.forms_required.append("IT-201")
+            # IT-201 is not vendored. The federal return is unaffected, so tell
+            # the filer clearly instead of blocking everything.
+            current_state.notices.append(
+                "New York: you count as a NY State RESIDENT for 2025 "
+                f"({residency.reason}) You must file Form IT-201, which QuadTax does not "
+                "produce yet — the New York return is NOT in your packet. The federal "
+                "return is unaffected."
+            )
 
         current_state.mark_layer_complete("L9")
         return current_state

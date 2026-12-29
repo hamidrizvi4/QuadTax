@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
 _DUAL_EXTRACT_ENV = "QUADTAX_DUAL_EXTRACT"
+MAX_OUTPUT_TOKENS = 2500
 
 
 class ExtractionConfidenceError(RuntimeError):
@@ -100,6 +101,9 @@ def _invoke(
         messages=messages,
         response_format=response_format,
         temperature=0.0,
+        # Our schemas need a few hundred tokens. Without a cap, providers reserve
+        # the model's maximum for every parallel request and run out of budget.
+        max_tokens=MAX_OUTPUT_TOKENS,
     )
     return completion.choices[0].message.parsed
 

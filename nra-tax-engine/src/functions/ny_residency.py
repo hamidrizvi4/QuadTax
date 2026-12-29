@@ -5,7 +5,7 @@ New York runs its own residency test under NY Tax Law §605:
 
     1. **Domicile in NY** → NY resident (rare for F-1 students).
     2. **Statutory residency** → not domiciled, but maintains a *permanent
-       place of abode* in NY for more than 11 months AND is physically
+       place of abode* in NY for more than 10 months AND is physically
        present in NY more than 183 days. The Knight case excludes
        university dormitories from the permanent-place-of-abode prong.
     3. **Part-year** when the filer moved into or out of NY during the year.
@@ -24,7 +24,9 @@ References:
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal, Optional
+from typing import Literal
+
+ABODE_MONTHS_THRESHOLD = 10
 
 NYStatus = Literal["resident", "part_year", "nonresident"]
 
@@ -66,6 +68,7 @@ def evaluate(
     moved_out_of_ny_mid_year: bool = False,
     nyc_address: bool = False,
     yonkers_address: bool = False,
+    is_undergraduate: bool = False,
 ) -> NYResidencyResult:
     """Classify the filer for NY tax purposes.
 
@@ -80,6 +83,7 @@ def evaluate(
         moved_out_of_ny_mid_year: True for departure-year part-year resident.
         nyc_address: True if the NY abode is within NYC (drives NYC residency).
         yonkers_address: True if the NY abode is within Yonkers.
+        is_undergraduate: True for a full-time undergraduate student.
     """
     result = NYResidencyResult(
         days_in_ny=days_in_ny,
@@ -109,18 +113,20 @@ def evaluate(
         result.yonkers_resident = yonkers_address
         return result
 
-    # 3) Statutory residency prong (NY Tax Law §605(b)(1)(B)).
-    #    Permanent place of abode > 11 months AND > 183 days in NY.
-    #    Student dormitories are excluded (Knight, NY DTA 2002).
-    effective_abode = has_permanent_abode_in_ny and not is_student_dorm
+    # 3) Statutory residency prong (NY Tax Law §605(b)(1)(B)): a permanent
+    #    place of abode for "substantially all" of the year AND > 183 days in NY.
+    #    DTF's audit guidelines read that as > 10 months from TY2022 on (it was
+    #    11). Dormitories and any dwelling of a full-time undergraduate are
+    #    excluded.
+    effective_abode = has_permanent_abode_in_ny and not is_student_dorm and not is_undergraduate
     if (
         effective_abode
-        and abode_months_in_year > 11
+        and abode_months_in_year > ABODE_MONTHS_THRESHOLD
         and days_in_ny > 183
     ):
         result.status = "resident"
         result.reason = (
-            "Statutory resident: permanent abode > 11 months and > 183 days in NY "
+            "Statutory resident: permanent abode > 10 months and > 183 days in NY "
             "(NY Tax Law §605(b)(1)(B)). Student dorms excluded under Knight."
         )
         result.nyc_resident = nyc_address
@@ -136,9 +142,14 @@ def evaluate(
         )
     elif not has_permanent_abode_in_ny:
         result.reason = "Nonresident: no permanent place of abode in NY."
-    elif abode_months_in_year <= 11:
+    elif is_undergraduate:
         result.reason = (
-            "Nonresident: abode held ≤ 11 months — fails the statutory-residency "
+            "Nonresident: a full-time undergraduate's dwelling is not a permanent "
+            "place of abode."
+        )
+    elif abode_months_in_year <= ABODE_MONTHS_THRESHOLD:
+        result.reason = (
+            "Nonresident: abode held ≤ 10 months — fails the statutory-residency "
             "duration prong."
         )
     elif days_in_ny <= 183:

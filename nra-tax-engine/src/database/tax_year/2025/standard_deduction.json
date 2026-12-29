@@ -1,22 +1,22 @@
 {
-  "_description": "TY2025 IRS standard deduction amounts by filing status. NRAs CANNOT claim the standard deduction unless they are a student/business apprentice from India claiming benefits under US-India Tax Treaty Article 21(2). All other NRA filers must use itemized deductions on Schedule A (1040-NR) or take $0 deduction. Source: IRS Rev. Proc. 2024-40 Section 3.13.",
+  "_description": "TY2025 IRS standard deduction amounts by filing status. NRAs CANNOT claim the standard deduction unless they are a student/business apprentice from India claiming benefits under US-India Tax Treaty Article 21(2). All other NRA filers must use itemized deductions on Schedule A (1040-NR) or take $0 deduction. Source: P.L. 119-21 (One Big Beautiful Bill Act) §70102, which retroactively replaced the Rev. Proc. 2024-40 amounts ($15,000 single) for TY2025.",
   "_tax_year": 2025,
-  "_source": "IRS Rev. Proc. 2024-40, Section 3.13",
+  "_source": "P.L. 119-21 §70102 (enacted July 4, 2025); dependent and age/blind amounts from Rev. Proc. 2024-40",
   "amounts": {
-    "single": 15000,
-    "mfs": 15000,
-    "mfj": 30000,
-    "qss": 30000,
-    "hoh": 22500
+    "single": 15750,
+    "mfs": 15750,
+    "mfj": 31500,
+    "qss": 31500,
+    "hoh": 23625
   },
   "nra_rules": {
     "_note": "NRAs generally get $0 standard deduction. Exception: India treaty Article 21(2) allows student/business apprentice from India to claim the single-status standard deduction.",
     "nra_default": 0,
     "nra_india_treaty_amount_by_status": {
-      "single": 15000,
-      "mfs": 15000
+      "single": 15750,
+      "mfs": 15750
     },
-    "dependent_note": "IRC §63(c)(5): a filer who can be claimed as another taxpayer's dependent has their standard deduction capped at the GREATER of dependent_minimum or (earned income + dependent_earned_income_addon), never exceeding the regular amount above. Verify against IRS Rev. Proc. 2024-40 §3.13 directly before relying on this for a real filing — reconstructed from the same indexing pattern as the other TY2025 figures in this file, not independently re-verified.",
+    "dependent_note": "IRC §63(c)(5): a filer who can be claimed as another taxpayer's dependent has their standard deduction capped at the GREATER of dependent_minimum or (earned income + dependent_earned_income_addon), never exceeding the regular amount above. TY2025 amounts per Rev. Proc. 2024-40.",
     "dependent_minimum": 1350,
     "dependent_earned_income_addon": 450
   },

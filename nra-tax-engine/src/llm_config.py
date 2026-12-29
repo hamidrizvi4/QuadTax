@@ -21,7 +21,10 @@ def get_openai_client() -> Any:
     from openai import OpenAI
 
     base_url = os.getenv("OPENAI_BASE_URL")
-    return OpenAI(base_url=base_url) if base_url else OpenAI()
+    # The SDK's default timeout is 10 minutes; a filer is waiting. It retries
+    # connection errors, 429 and 5xx with backoff.
+    options = {"timeout": 60.0, "max_retries": 3}
+    return OpenAI(base_url=base_url, **options) if base_url else OpenAI(**options)
 
 
 PRIMARY_MODEL = os.getenv("OPENAI_PRIMARY_MODEL", "gpt-4o-2024-08-06")

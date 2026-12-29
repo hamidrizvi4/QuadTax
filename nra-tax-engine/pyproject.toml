@@ -11,13 +11,12 @@ dependencies = [
     "anthropic>=0.25,<1.0",
     "openai>=1.20,<2.0",
     "python-dotenv>=1.0,<2.0",
-    "pypdf>=4.0",
+    "pypdf>=7.4",
     "fastapi>=0.100,<1.0",
     "uvicorn>=0.23,<1.0",
     "python-multipart>=0.0.9",
-    "pdfplumber>=0.10.0",
-    "pytesseract>=0.3.10",
-    "pdf2image>=1.17.0",
+    "pypdfium2>=4.30",
+    "pillow>=10.0",
     "slowapi>=0.1.9,<1.0",
 ]
 

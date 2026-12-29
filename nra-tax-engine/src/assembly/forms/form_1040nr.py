@@ -14,114 +14,43 @@ older 1040-NR revisions or from field-name text alone (e.g. ``f2_10``
 looks unrelated to line 23a but is real line 17) — re-verify against the
 current year's own AcroForm/XFA structure if the IRS reflows the form.
 
-Known limitation carried in from L6 (``src/agents/l6_tax_calc.py``, out of
-scope for this file): ``state.tax.agi`` / ``state.tax.taxable_income`` are
-computed as ECI + FDAP combined into a single bucket, whereas the real
-1040-NR keeps FDAP income (Schedule NEC) completely separate from AGI/
-taxable income (Schedule NEC has no deductions and never touches Line 11b/
-15). Because L6 doesn't persist a "net ECI only" or "net FDAP only" figure
-back to state, lines 9/11a/11b/15/16 below are internally self-consistent
-with each other and with the authoritative L6 totals, but line 16 (tax)
-technically isn't recomputable from line 15 (taxable income) via the
-graduated brackets alone whenever FDAP income is present, since line 16
-is actually computed from ECI-only income upstream. A future L6 change to
-persist net_eci/net_fdap separately would let this module report a
-strictly correct, ECI-only line 9/11/15 with FDAP appearing exclusively
-via Schedule NEC/line 23a as the real form intends.
+Every dollar amount comes from ``state.tax``, where L6 already rounded it to
+whole dollars, so the printed lines add up exactly: 1a = 1z, 1z + 8 = 9 = 11a,
+11b - 14 = 15. FDAP income never appears on lines 1-15; only its tax does, on
+line 23a from Schedule NEC.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.assembly.forms._common import mailing_address
+from src.assembly.forms._common import money as _fmt_money
+from src.functions.tax_math import round_dollar
+
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
 
 
-# Treaty-benefit categories that offset WAGES (Line 1a) specifically, as
-# opposed to scholarship/fellowship income (which is reported/exempted via
-# a different line entirely — Line 8 or Schedule NEC — and never nets
-# against Line 1a). Shared with schedule_oi.py: Schedule OI Item L's "(e)
-# Total" line is explicitly instructed to be entered on this same Line 1k
-# and nowhere else, so both computations must use the identical category
-# filter or the two forms would disagree on the same dollar figure.
-WAGE_TREATY_CATEGORIES = frozenset(
-    {
-        "student_personal_services",
-        "teaching_research",
-        "independent_personal_services",
-        "dependent_personal_services",
-        "foreign_source_remittance",
-    }
-)
-
-
-def _fmt_money(value) -> str:
-    """Format money for IRS forms: whole-dollar, no commas, empty for zero/blank."""
-    if value in (None, ""):
-        return ""
-    try:
-        rounded = round(float(value))
-    except (TypeError, ValueError):
-        return ""
-    return "" if rounded == 0 else str(rounded)
-
-
 def compute_field_map(state: "ReturnStateObject") -> dict:
     ident = state.identity
-    income = state.income
-    treaty = state.treaty
     tax = state.tax
 
-    # Line 11 (AGI), line 12 (deduction), and line 15 (taxable income) are
-    # computed authoritatively by L6 and stored on state.tax. The populator
-    # reads them directly rather than re-deriving — re-deriving line 15 from
-    # treaty.exempt_amount_applied broke the India Art 21(2) case, where the
-    # benefit is a $15k standard deduction (line 12), not a wage exemption.
     agi = float(tax.agi)
     deduction_amount = float(tax.deduction_amount)
     eci_tax = float(tax.eci_tax_liability)
     fdap_tax = float(tax.fdap_tax_liability)
 
-    # AMT lives on ``state.amt`` (a plain dict populated by AMTCalculator —
-    # see src/orchestrator/engine.py's ``state.amt = amt.to_dict_floats()``
-    # and form_6251.py's own ``amt.get("amt_owed", 0.0)``), NOT on
-    # ``state.tax``. TaxCalculatedState has no ``amt_owed`` field, so the
-    # previous ``state.tax.amt_owed if hasattr(...) else 0.0`` check always
-    # fell through to 0.0 — AMT silently never reached the 1040-NR even
-    # when Form 6251 computed a real liability. Confirmed bug; fixed here.
     amt_owed = float((state.amt or {}).get("amt_owed", 0.0))
 
     # Withholding sources by line.
     wh = state.withholding_report or {}
-    w2_withholding = float(wh.get("federal_w2", 0.0))
-    withholding_1099 = float(wh.get("federal_1099", 0.0))
+    # Rounded per line, so that 25d is the sum of what is printed.
+    w2_withholding = float(round_dollar(wh.get("federal_w2", 0.0)))
+    withholding_1099 = float(round_dollar(wh.get("federal_1099", 0.0)))
     withholding_1042s = float(wh.get("federal_1042s_ch3", 0.0)) + float(
         wh.get("federal_1042s_ch4", 0.0)
     )
-
-    # Line 1k — treaty-exempt WAGES subtotal (sum across all wage-category
-    # benefits; excludes India 21(2), which is a standard-deduction path,
-    # not a wage exemption). Reused below for line 1a/1z so the three lines
-    # can never silently disagree on the same dollar figure.
-    wage_treaty_exempt = sum(
-        float(b.get("exempt_amount", 0.0))
-        for b in treaty.applied_benefits
-        if b.get("category") in WAGE_TREATY_CATEGORIES
-        and not (b.get("country_iso2") == "IN" and b.get("article_id") == "21(2)")
-    )
-
-    # Line 1a — the IRS instructions for Form 1040-NR are explicit: "Wages,
-    # salaries, tips, and other compensation that you claim are exempt from
-    # U.S. tax under an income tax treaty should not be reported on line
-    # 1a. Instead, include these amounts on line 1k." Line 1a must
-    # therefore be NET of the treaty-exempt subtotal, not gross Box-1
-    # wages — the previous code reported the gross figure here (line 1a
-    # equal to full W-2 wages regardless of treaty exemption), which
-    # overstated taxable wage income by the full exempt amount on the face
-    # of the return for every treaty-wage-exemption filer (e.g. China Art
-    # 20(c)). Confirmed via IRS instructions; fixed here.
-    net_wages = max(0.0, float(income.total_w2_wages) - wage_treaty_exempt)
 
     # Line 18 = "Add lines 16 and 17." Lines 19-21 (child tax credit /
     # Schedule 3 credits) have no state backing in this engine (no credits
@@ -148,7 +77,7 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
     # unexplained lump sum with lines 18/22/23a/23d all blank.
     total_tax = float(tax.total_tax_liability) + amt_owed
 
-    penalty = state.estimated_tax_penalty or {}
+    address = mailing_address(ident)
 
     mapping: dict[str, object] = {
         # Header — identity
@@ -156,14 +85,14 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         "first_name_mi": f"{ident.first_name} {ident.middle_initial}".strip(),
         "last_name": ident.last_name,
         "identifying_number": ident.primary_tin,
-        "us_address_line1": ident.us_address_line1,
-        "us_address_line2": ident.us_address_line2,
-        "us_city": ident.us_city,
-        "us_state": ident.us_state,
-        "us_zip": ident.us_zip,
-        "foreign_country_name": ident.foreign_country,
-        "foreign_province_state": ident.foreign_state_province,
-        "foreign_postal_code": ident.foreign_postal_code,
+        "us_address_line1": address["line1"],
+        "us_address_line2": address["line2"],
+        "us_city": address["city"],
+        "us_state": address["state"],
+        "us_zip": address["zip"],
+        "foreign_country_name": address["country"],
+        "foreign_province_state": address["province"],
+        "foreign_postal_code": address["postal_code"],
         # Filing Status (real form has 5 boxes: Single / Married filing
         # separately (MFS) / Qualifying surviving spouse (QSS) / Estate /
         # Trust — verified via the vendored PDF's XFA accessibility text.
@@ -176,39 +105,15 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         # Digital Assets question (top of page 1) — from the intake extras step.
         "digital_assets_yes": state.extras.had_digital_assets,
         "digital_assets_no": not state.extras.had_digital_assets,
-        # Line 1a — wages net of any treaty wage-exemption (see net_wages above).
-        "line_1a_wages": _fmt_money(net_wages),
-        # Line 1k — treaty-exempt wages subtotal (disclosure only; per IRS
-        # instructions it is NOT subtracted again anywhere in the line 1a-1z
-        # arithmetic — the exclusion already happened by omitting it from 1a).
-        "line_1k_treaty_exempt_wages": _fmt_money(wage_treaty_exempt),
-        # Line 1z — "Add lines 1a through 1h." Only 1a is populated in this
-        # engine (1b-1h have no state backing), so 1z equals 1a exactly.
-        "line_1z_total_wages_net": _fmt_money(net_wages),
-        #
-        # Line 8 ("Additional income from Schedule 1 (Form 1040), line 10")
-        # is a catch-all for gambling winnings, debt cancellation, etc. —
-        # this engine has no such income category modeled, so it is left
-        # unmapped/blank. It must NOT be used for FDAP/scholarship income:
-        # that is already correctly reported on Schedule NEC
-        # (schedule_nec.py) and flows into 1040-NR line 23a instead: putting
-        # the same dollars on both line 8 (graduated-rate ECI bucket) and
-        # Schedule NEC (flat-rate FDAP bucket) would double-count it. The
-        # previous code did exactly this (mapped income.fdap_taxable_total
-        # onto line 8); removed as a confirmed double-count bug.
-        #
-        # Line 9 — "Add lines 1z, 2b, 3b, 4b, 5b, 7a, and 8." Investment
-        # income (2b/3b/4b/5b/7a) and line 8 have no state backing, so a
-        # literal hand-sum would just equal net_wages — but that would
-        # silently diverge from the authoritative line 11a AGI whenever
-        # there is non-wage ECI or FDAP income (see the module docstring's
-        # note on L6's combined AGI bucket). Reusing tax.agi directly here
-        # keeps "line 9 − line 10 = line 11a" exactly true (line 10
-        # adjustments are always blank/unmodeled), matching this file's
-        # existing policy of trusting L6's authoritative totals over
-        # re-deriving them from partial state.
+        # Line 1a — compensation (W-2 plus 1042-S pay), without the part a treaty
+        # exempts: that goes on line 1k and is not subtracted again. Lines
+        # 1b-1h do not apply to our filers, so 1z equals 1a.
+        "line_1a_wages": _fmt_money(tax.line_1a_compensation),
+        "line_1k_treaty_exempt": _fmt_money(tax.line_1k_treaty_exempt),
+        "line_1z_total_wages_net": _fmt_money(tax.line_1a_compensation),
+        # Line 8 — F/J/M/Q taxable scholarship, via Schedule 1 line 8r.
+        "line_8_additional_income": _fmt_money(tax.line_8_scholarship),
         "line_9_total_income": _fmt_money(agi),
-        # Line 11a — AGI (authoritative figure from L6).
         "line_11_agi": _fmt_money(agi),
         # Line 11b — page 2 repeats line 11a's AGI verbatim ("Amount from
         # line 11a"). Previously unmapped entirely, leaving page 2's own
@@ -279,7 +184,9 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         "line_33_total_payments": _fmt_money(tax.total_withholding_credits),
         # Line 34 — amount overpaid. (Renamed from "line_33_refund" — real
         # line 33 is total payments, above; "amount you overpaid" is line 34.)
-        "line_34_overpaid": _fmt_money(max(0.0, -float(tax.refund_or_owed))),
+        "line_34_overpaid": _fmt_money(
+            max(0.0, -float(tax.refund_or_owed))
+        ),
         # Line 35a — amount of the overpayment refunded to the filer (by
         # check or direct deposit — not conditioned on direct_deposit; that
         # flag only controls whether 35b/c/d below get filled).
@@ -296,12 +203,11 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         "line_35d_account_number": tax.account_number if tax.direct_deposit else "",
         # Line 37 — amount you owe.
         "line_37_owed": _fmt_money(max(0.0, float(tax.refund_or_owed))),
-        # Line 38 — estimated tax penalty (Form 2210 regular-method
-        # calculation; see src/functions/estimated_tax_penalty.py /
-        # form_2210.py's own "line_19_total_penalty", which reads the same
-        # state dict).
-        # Previously unmapped despite a real, already-computed state value.
-        "line_38_estimated_tax_penalty": _fmt_money(penalty.get("penalty_amount", 0.0)),
+        # Line 38 (estimated tax penalty) stays blank: the IRS figures it and bills
+        # the filer (Form 2210, page 1).
+        # Third-party designee: QuadTax is never one.
+        "third_party_designee_yes": False,
+        "third_party_designee_no": True,
         # Signature block
         "signature_occupation": ident.occupation,
         "signature_daytime_phone": ident.daytime_phone,

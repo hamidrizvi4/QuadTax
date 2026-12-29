@@ -32,6 +32,10 @@ def _flag(state: "ReturnStateObject", reason: str) -> None:
         state.requires_human_review.append(reason)
 
 
+def _total_income(state: "ReturnStateObject") -> float:
+    return float(state.income.eci_taxable_total) + float(state.income.fdap_taxable_total)
+
+
 def validate_post_l1(state: "ReturnStateObject") -> List[str]:
     """Sanity-check residency outputs."""
     residency = state.residency
@@ -197,9 +201,7 @@ def validate_post_l4(state: "ReturnStateObject") -> List[str]:
         _flag(state, "L4: treaty is_eligible=True but no article recorded.")
 
     # The exempt amount should not exceed gross income.
-    total_gross = float(state.income.total_w2_wages) + float(
-        state.income.fdap_taxable_total
-    )
+    total_gross = _total_income(state)
     if treaty.exempt_amount_applied > total_gross + 1:
         _flag(
             state,
@@ -212,9 +214,7 @@ def validate_post_l4(state: "ReturnStateObject") -> List[str]:
 def validate_post_l6(state: "ReturnStateObject") -> List[str]:
     """Sanity-check the computed liability."""
     tax = state.tax
-    total_income = float(state.income.total_w2_wages) + float(
-        state.income.fdap_taxable_total
-    )
+    total_income = _total_income(state)
     if tax.total_tax_liability < 0:
         _flag(state, f"L6: negative tax liability ({tax.total_tax_liability}).")
     if total_income > 0 and tax.total_tax_liability > total_income:
