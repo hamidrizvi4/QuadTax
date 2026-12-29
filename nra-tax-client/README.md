@@ -1,36 +1,34 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# QuadTax client
 
-## Getting Started
+Next.js 16 app with two parts:
 
-First, run the development server:
+- `/`: the marketing page. A scroll story in three.js (`src/components/story`).
+- `/file`: the whole filing on one page: Documents, Details, Forms (`src/components/filing`).
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+cp .env.example .env.local   # engine address and key, server-side only
+npm run dev                  # http://localhost:3000, needs the engine on :8000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+After an API change in the engine, run `npm run sync-api` and commit
+`openapi.json` and `src/lib/api-types.ts`. CI fails when they drift.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## How it fits together
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- The browser only calls our own `/api/*` routes. `src/lib/engine.ts` forwards
+  them to the engine with the API key, which never reaches the browser.
+- The questions are not written here. The engine's draft lists the fields, which of
+  them still need an answer, and when to show them; `Details.tsx` renders that list.
+- Nothing is saved in the browser. Closing the tab forgets the filing.
+- Blue text means "filled in by QuadTax" everywhere, including the 3D scene.
+- `Glass.tsx` bends what lies behind its edge. That needs a Chromium browser; Safari
+  and Firefox show frosted glass instead.
 
-## Learn More
+## The 3D story
 
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+`scene.ts` is one timeline from 0 to 5, one step per chapter; `textures.ts` draws the
+papers and `objects.ts` builds the models. The form in it is the real 2025
+Form 1040-NR and the values and amounts are engine output for a made-up student
+(`form-fields.json`, `public/story`). With "reduce motion" it shows one still per
+chapter. three.js loads after the text is on screen.

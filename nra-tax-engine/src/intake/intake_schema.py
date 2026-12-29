@@ -39,8 +39,11 @@ class IntakeIdentity(BaseModel):
 
     @field_validator("ssn", "itin", "spouse_ssn_or_itin")
     @classmethod
-    def _digits_only(cls, value: str) -> str:
-        return "".join(ch for ch in value if ch.isdigit())
+    def _nine_digits(cls, value: str) -> str:
+        digits = "".join(ch for ch in value if ch.isdigit())
+        if len(digits) not in (0, 9):
+            raise ValueError("An SSN or ITIN has 9 digits. Check the number.")
+        return digits
 
     country_of_citizenship: str = Field(default="", description="ISO2 country code.")
     country_of_tax_residence: str = Field(default="", description="ISO2 country code.")

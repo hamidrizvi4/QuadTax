@@ -1,105 +1,96 @@
-/**
- * Static blog content rendered at /blog and previewed on the landing page.
- * Server-only data — plain objects, no client JS required.
- */
-
-export interface BlogSection {
-  heading?: string;
-  paragraphs: string[];
-}
-
 export interface BlogPost {
   slug: string;
   title: string;
   excerpt: string;
-  category: string;
-  readMinutes: number;
   date: string;
-  sections: BlogSection[];
+  sections: { heading?: string; paragraphs: string[] }[];
 }
 
 export const BLOG_POSTS: BlogPost[] = [
   {
-    slug: 'how-the-deterministic-engine-works',
-    title: 'How QuadTax computes your 1040-NR — without letting AI touch the math',
-    excerpt:
-      'LLMs read your documents. Deterministic Python computes your taxes. Here is the 9-layer pipeline that makes every dollar auditable.',
-    category: 'Engineering',
-    readMinutes: 6,
-    date: '2026-06-15',
-    sections: [
-      {
-        paragraphs: [
-          'Most "AI tax" products let a language model reason about your taxes end-to-end. That is exactly backwards. Language models are extraordinary at reading documents and terrible at arithmetic under pressure — research like TaxCalcBench shows even frontier models fail exactly where tax preparation needs perfection: bracket lookups, treaty rates, and income-code routing.',
-          'QuadTax inverts the architecture. AI does precisely two jobs: it reads the printed boxes off your uploaded W-2, 1042-S, 1099, and I-94, and it classifies your free-text income description ("PhD teaching assistant at NYU") into one of eight closed treaty categories. Everything after that — every dollar, bracket, and statutory citation — is deterministic Python a CPA can step through line by line.',
-        ],
-      },
-      {
-        heading: 'The 9-layer pipeline',
-        paragraphs: [
-          'Layer 1 runs the Substantial Presence Test from IRC §7701(b), including the 5-year exempt-individual rule for F, J, M, and Q visas. Layer 3 routes every 1042-S income code to its correct treatment — effectively connected income at graduated rates, FDAP at flat rates, or §117-excluded scholarships. Layer 4 evaluates all 66 treaty countries against the exact article parameters published in IRS Publication 901.',
-          'Layers 6 through 8 compute the actual liability: TY2025 graduated brackets, the India Article 21(2) standard-deduction rule, AMT, and the FICA refund check that most students never know exists. Layer 9 runs New York separately — because NY does not honor federal tax treaties, and a dorm room is not a "permanent place of abode" under the Knight precedent.',
-          'Every layer writes an audit entry: what changed, why, and under which statute. If the IRS ever asks a question, the answer is one grep away.',
-        ],
-      },
-      {
-        heading: 'Why this matters for you',
-        paragraphs: [
-          'When the math is deterministic, the same inputs always produce the same return. There is no "the AI felt different today." Our 596-test suite locks in twelve hand-computed golden scenarios — from a Chinese F-1 claiming the $5,000 Article 20(c) exemption to an Indian student claiming the standard deduction no other nationality gets.',
-        ],
-      },
-    ],
-  },
-  {
-    slug: 'why-ny-ignores-your-tax-treaty',
-    title: "Why New York ignores your tax treaty (and what we do about it)",
-    excerpt:
-      'Your federal return can exempt $5,000 of wages under the US–China treaty. New York will tax it anyway. Most software gets this wrong.',
-    category: 'Tax Law',
-    readMinutes: 4,
-    date: '2026-06-08',
-    sections: [
-      {
-        paragraphs: [
-          'Here is a trap that catches thousands of international students in New York every year: the federal tax treaty that exempts part of your income does not apply to your New York State return. NY Publication 88 is explicit — treaty-exempt income must be added back when computing New York adjusted gross income.',
-          'A Chinese F-1 at NYU earning $30,000 exempts $5,000 federally under Article 20(c). On the IT-203, that $5,000 comes right back. Software that simply copies the federal AGI onto the state return understates NY income and produces a return the state will bounce.',
-        ],
-      },
-      {
-        heading: 'The dorm-room rule',
-        paragraphs: [
-          'New York also runs its own residency test, separate from the federal Substantial Presence Test. Living in the state more than 183 days with a "permanent place of abode" for over 11 months makes you a statutory resident — unless that abode is a university dormitory, which the Knight precedent explicitly excludes.',
-          'QuadTax encodes both rules: the treaty add-back happens automatically on line 21 of the IT-203, and the residency classifier knows a dorm is not an apartment. Students in NYU housing file as nonresidents; the same student in a year-round Brooklyn walk-up files as a resident, NYC tax included.',
-        ],
-      },
-    ],
-  },
-  {
     slug: 'fica-refund-most-students-never-claim',
-    title: 'The $2,000 FICA refund most international students never claim',
+    title: 'Social Security tax you may not owe, and how to get it back',
     excerpt:
-      'F-1 and J-1 students are exempt from Social Security and Medicare tax — but payroll systems withhold it anyway. Form 843 gets it back.',
-    category: 'Refunds',
-    readMinutes: 5,
-    date: '2026-05-30',
+      'F-1 and J-1 students are usually exempt for their first five years. If your W-2 shows Social Security tax anyway, there is a form for that.',
+    date: '2026-12-29',
     sections: [
       {
         paragraphs: [
-          'Under IRC §3121(b)(19), nonresident students on F, J, M, or Q visas are exempt from FICA — the 6.2% Social Security and 1.45% Medicare taxes — for their first five calendar years in the US. Payroll systems do not know your visa status. They withhold it anyway.',
-          'On a $30,000 campus salary, that is roughly $2,295 sitting with the IRS that no tax return will ever return to you — because FICA refunds do not flow through the 1040-NR at all. They require a separate Form 843 claim, mailed to a different IRS service center, with a specific evidence packet attached.',
+          'Students on F-1, J-1 and M-1 visas who are nonresidents for tax purposes do not pay Social Security and Medicare tax on work their visa allows. That usually covers the first five calendar years in the US. Payroll systems do not always know this, so the tax gets taken from your pay.',
+          'Look at boxes 4 and 6 of your W-2. On $30,000 of wages the two add up to $2,295. Your income tax return will not give that money back, because it is a different tax.',
         ],
       },
       {
-        heading: 'How QuadTax handles it',
+        heading: 'Ask your employer first',
         paragraphs: [
-          'When our engine reads Box 4 and Box 6 of your W-2 and sees Social Security or Medicare withholding on an exempt student, it flags the error automatically. The generated packet includes a completed Form 843 with the statutory citation, the Form 8316 employer statement, and the exact Cincinnati service-center mailing address — separate from your federal return envelope, as the IRS requires.',
-          'In our worked test scenario, a Chinese F-1 at NYU recovers $1,813 in federal over-withholding, $2,486 in wrongly-withheld FICA, and $767 from New York — $5,066 total. The FICA claim is the largest slice, and it is the one every generic tool skips.',
+          'The IRS wants you to ask the employer for a refund before you ask the IRS. Often a payroll office can fix it in one step. Keep their answer.',
+          'If they refuse or do not answer, you file Form 843 with Form 8316. It goes in its own envelope, separate from your tax return, to the IRS in Ogden, Utah.',
+        ],
+      },
+      {
+        heading: 'What QuadTax does',
+        paragraphs: [
+          'We read boxes 4 and 6 from your W-2, check your visa and years in the US, and prepare the claim with the calculation written out. You add copies of your W-2, visa, I-94 and I-20, sign, and mail it.',
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'new-york-and-your-tax-treaty',
+    title: 'New York and your tax treaty',
+    excerpt:
+      'If a treaty makes part of your pay tax-free on your federal return, New York leaves it out too. Where you live matters more.',
+    date: '2026-12-29',
+    sections: [
+      {
+        paragraphs: [
+          'A New York return starts from your federal numbers. Income that a treaty keeps out of your federal return is therefore also out of your New York return. An earlier version of this article said the opposite. That was wrong, and we have corrected it and our calculation.',
+        ],
+      },
+      {
+        heading: 'Resident or nonresident of New York',
+        paragraphs: [
+          'New York decides this by its own rules, not by your visa. You can be a nonresident for the IRS and a resident for New York in the same year.',
+          'The question is whether you kept a permanent home in the state for most of the year and spent more than 183 days there. A university dorm room usually does not count as a permanent home. An apartment you rent for ten months or more usually does.',
+          'Nonresidents file Form IT-203. Residents file Form IT-201, which QuadTax does not fill in yet. We tell you when you need it.',
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'how-the-deterministic-engine-works',
+    title: 'How QuadTax calculates your return',
+    excerpt: 'AI reads your papers. Ordinary code does the tax. Here is where the line runs, and why.',
+    date: '2026-12-29',
+    sections: [
+      {
+        paragraphs: [
+          'Language models are good at reading a crumpled W-2 and bad at being right every time. A tax return needs both, so we split the work.',
+          'The model gets one document at a time and copies what is printed into fixed boxes. It is told never to calculate or correct. Passport numbers are checked with the check digits printed on the passport itself.',
+        ],
+      },
+      {
+        heading: 'From there on, no AI',
+        paragraphs: [
+          'Your days in the US decide whether you are a nonresident. The codes on your 1042-S decide how each payment is taxed. Your treaty decides what is exempt and up to which amount. The tax comes from the IRS tax tables, and New York has its own calculation.',
+          'All of this is plain code. The same papers give the same return every time, and every number can be recalculated by hand. We do that: our tests compare complete returns with numbers worked out on paper.',
+        ],
+      },
+      {
+        heading: 'When we stop',
+        paragraphs: [
+          'Some cases are outside what we have checked, for example the year you change from nonresident to resident. Then we stop, tell you why, and suggest a professional instead of printing a guess.',
         ],
       },
     ],
   },
 ];
 
-export function getPost(slug: string): BlogPost | undefined {
-  return BLOG_POSTS.find((p) => p.slug === slug);
-}
+export const getPost = (slug: string) => BLOG_POSTS.find((p) => p.slug === slug);
+
+export const formatDate = (date: string) =>
+  new Date(`${date}T00:00:00`).toLocaleDateString('en-US', {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });

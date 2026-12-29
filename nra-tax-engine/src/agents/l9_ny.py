@@ -148,10 +148,15 @@ class NYAgent:
             # IT-201 is not vendored. The federal return is unaffected, so tell
             # the filer clearly instead of blocking everything.
             current_state.notices.append(
-                "New York: you count as a NY State RESIDENT for 2025 "
-                f"({residency.reason}) You must file Form IT-201, which QuadTax does not "
-                "produce yet — the New York return is NOT in your packet. The federal "
-                "return is unaffected."
+                f"New York counts you as a resident for {current_state.tax_year}, because "
+                + (
+                    "it is your permanent home."
+                    if intake.get("domiciled_in_ny")
+                    else "you kept a home there for most of the year and spent more than "
+                    "183 days in the state."
+                )
+                + " You must file Form IT-201, which QuadTax cannot fill in yet, so there is "
+                "no New York return in your packet. Your federal return is not affected."
             )
 
         current_state.mark_layer_complete("L9")
