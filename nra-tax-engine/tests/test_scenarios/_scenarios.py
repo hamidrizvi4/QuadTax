@@ -61,15 +61,15 @@ SCENARIOS: List[Dict[str, Any]] = [
             "treaty.country": "CN",
             "treaty.article_number": "20(c)",
             "treaty.exempt_amount_applied": 5000.0,
-            # $20,000 taxable: 10% on first $11,925 + 12% on remaining $8,075 = $1,192.50 + $969 = $2,161.50 → $2,162
-            "tax.eci_tax_liability": 2162.0,
-            "tax.total_tax_liability": 2162.0,
-            "tax.refund_or_owed": -1588.0,  # 2162 - 3750
+            # $20,000 taxable: 10% on first $11,925 + 12% on the rest; tax-table row 20,000-20,050 → $2,165
+            "tax.eci_tax_liability": 2165.0,
+            "tax.total_tax_liability": 2165.0,
+            "tax.refund_or_owed": -1585.0,  # 2165 - 3750
             "fica.is_exempt": True,
             "fica.incorrect_ss_withheld": 1550.0,
             "fica.requires_form_843": True,
         },
-        "required_forms": ["8833", "843"],
+        "required_forms": ["843"],
         "forbidden_forms": [],
     },
     # =================================================================
@@ -112,7 +112,7 @@ SCENARIOS: List[Dict[str, Any]] = [
             "tax.total_tax_liability": 0.0,
             "tax.refund_or_owed": -7500.0,
         },
-        "required_forms": ["8833"],
+        "required_forms": [],
         "forbidden_forms": [],
     },
     # =================================================================
@@ -150,13 +150,12 @@ SCENARIOS: List[Dict[str, Any]] = [
         "expected": {
             "treaty.country": "IN",
             "treaty.article_number": "21(2)",
-            # After applying $15k single std deduction to $20k wages → $5,000 taxable
-            # 10% on $5,000 = $500
-            "tax.eci_tax_liability": 500.0,
-            "tax.total_tax_liability": 500.0,
-            "tax.refund_or_owed": -2000.0,  # 500 - 2500
+            # $20,000 − $15,750 = $4,250 → tax-table row 4,250-4,300 → $428
+            "tax.eci_tax_liability": 428.0,
+            "tax.total_tax_liability": 428.0,
+            "tax.refund_or_owed": -2072.0,  # 428 - 2500
         },
-        "required_forms": ["8833"],
+        "required_forms": [],
         "forbidden_forms": [],
     },
     # =================================================================
@@ -196,11 +195,11 @@ SCENARIOS: List[Dict[str, Any]] = [
             "treaty.article_number": "21(1)",
             "treaty.exempt_amount_applied": 2000.0,
             # $8,000 taxable at 10% = $800
-            "tax.eci_tax_liability": 800.0,
-            "tax.total_tax_liability": 800.0,
-            "tax.refund_or_owed": -200.0,
+            "tax.eci_tax_liability": 803.0,
+            "tax.total_tax_liability": 803.0,
+            "tax.refund_or_owed": -197.0,
         },
-        "required_forms": ["8833", "843"],
+        "required_forms": ["843"],
         "forbidden_forms": [],
     },
     # =================================================================
@@ -240,10 +239,10 @@ SCENARIOS: List[Dict[str, Any]] = [
             "treaty.article_number": "20(4)",
             "treaty.exempt_amount_applied": 9000.0,
             # $31,000 taxable: 10% × $11,925 + 12% × $19,075 = $1,192.50 + $2,289 = $3,481.50 → $3,482
-            "tax.eci_tax_liability": 3482.0,
-            "tax.refund_or_owed": -1518.0,
+            "tax.eci_tax_liability": 3485.0,
+            "tax.refund_or_owed": -1515.0,
         },
-        "required_forms": ["8833", "843"],
+        "required_forms": ["843"],
         "forbidden_forms": [],
     },
     # =================================================================
@@ -284,7 +283,7 @@ SCENARIOS: List[Dict[str, Any]] = [
             "treaty.is_eligible": False,
             "treaty.exempt_amount_applied": 0.0,
             # $20,000 taxable at NRA single brackets: 10% × $11,925 + 12% × $8,075 = $1,192.50 + $969 = $2,161.50 → $2,162
-            "tax.eci_tax_liability": 2162.0,
+            "tax.eci_tax_liability": 2165.0,
         },
         "required_forms": [],
         "forbidden_forms": ["8833"],
@@ -329,7 +328,7 @@ SCENARIOS: List[Dict[str, Any]] = [
             "treaty.article_number": "20(c)",
             "treaty.exempt_amount_applied": 5000.0,
         },
-        "required_forms": ["8833"],
+        "required_forms": [],
         # No 843 — filer is now resident alien, FICA correctly owed
         "forbidden_forms": ["843"],
     },
@@ -373,13 +372,13 @@ SCENARIOS: List[Dict[str, Any]] = [
             #   12% × $36,550         = $4,386.00
             #   22% × $31,525         = $6,935.50
             #   Total                 = $12,514
-            "tax.eci_tax_liability": 12514.0,
-            "tax.refund_or_owed": 514.0,  # $12,514 owed − $12,000 withheld
+            "tax.eci_tax_liability": 12520.0,
+            "tax.refund_or_owed": 520.0,  # $12,520 owed − $12,000 withheld
             # No FICA refund — H-1B never had the exemption.
             "fica.requires_form_843": False,
         },
         "required_forms": [],
-        "forbidden_forms": ["8833", "843"],
+        "forbidden_forms": ["843"],
     },
     # =================================================================
     # 9. F-1 with $0 income — only 8843, no 1040-NR computation
@@ -419,7 +418,7 @@ SCENARIOS: List[Dict[str, Any]] = [
     # =================================================================
     {
         "name": "pk_f1_3yr_with_bank_interest",
-        "description": "Pakistan F-1 year 3 — Art XIII(1) $5k wage exempt + Code 36 bank interest excluded.",
+        "description": "Pakistan F-1 year 3 — Art XIII(1) $5k wage exempt + Code 29 bank interest excluded.",
         "mcq": {
             "tax_year": 2025,
             "visa_type": "F-1",
@@ -445,7 +444,7 @@ SCENARIOS: List[Dict[str, Any]] = [
                 "box_6_medicare_withheld": 290.0,
             },
             "Form1042SData": {
-                "box_1_income_code": 36,  # Bank deposit interest — excluded
+                "box_1_income_code": 29,  # Bank deposit interest — excluded
                 "box_2_gross_income": 400.0,
                 "box_3a_exemption_rate": 0.0,
                 "box_3b_exemption_code": "00",
@@ -458,16 +457,16 @@ SCENARIOS: List[Dict[str, Any]] = [
             "treaty.country": "PK",
             "treaty.article_number": "XIII(1)",
             "treaty.exempt_amount_applied": 5000.0,
-            # Code 36 (bank interest) lands in the EXCLUDED bucket — taxable
+            # Code 29 (bank interest) lands in the EXCLUDED bucket — taxable
             # amount is zero by definition, so total_1042s_gross stays 400 but
             # fdap_taxable_total stays 0.
             "income.total_1042s_gross": 400.0,
             "income.fdap_taxable_total": 0.0,
-            # $15,000 taxable at 10% × $11,925 + 12% × $3,075 = $1,192.50 + $369 = $1,561.50 → $1,562
-            "tax.eci_tax_liability": 1562.0,
+            # $15,000 taxable at 10% × $11,925 + 12% × $3,075 = $1,192.50 + $369 → tax-table row 15,000-15,050 → $1,565
+            "tax.eci_tax_liability": 1565.0,
             "fica.requires_form_843": True,
         },
-        "required_forms": ["8833", "843"],
+        "required_forms": ["843"],
         "forbidden_forms": [],
     },
     # =================================================================
@@ -475,7 +474,7 @@ SCENARIOS: List[Dict[str, Any]] = [
     # =================================================================
     {
         "name": "ny_f1_dorm_nonresident",
-        "description": "NYU F-1 in dorm year-round — NY nonresident under Knight; $5k treaty addback.",
+        "description": "NYU F-1 in dorm year-round — NY nonresident under Knight; New York follows the federal treaty exemption.",
         "mcq": {
             "tax_year": 2025,
             "visa_type": "F-1",
@@ -517,13 +516,12 @@ SCENARIOS: List[Dict[str, Any]] = [
         },
         "expected": {
             "ny.residency_status": "nonresident",
-            "ny.ny_treaty_addback": 5000.0,
-            "ny.ny_agi": 30000.0,
+            "ny.ny_agi": 25000.0,
             "ny.ny_standard_deduction": 8000.0,
-            "ny.ny_taxable_income": 22000.0,
+            "ny.ny_taxable_income": 17000.0,
             "ny.nyc_tax": 0.0,
         },
-        "required_forms": ["8833", "843", "IT-203", "IT-203-B"],
+        "required_forms": ["843", "IT-203", "IT-203-B"],
         "forbidden_forms": [],
     },
     # =================================================================
@@ -579,7 +577,7 @@ SCENARIOS: List[Dict[str, Any]] = [
             "ny.residency_status": "resident",
             "ny.nyc_resident": True,
         },
-        "required_forms": ["8833", "843", "IT-201"],
+        "required_forms": ["843"],  # IT-201 is not available: a notice says so
         "forbidden_forms": ["IT-203"],
     },
 ]

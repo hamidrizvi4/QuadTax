@@ -30,7 +30,7 @@ class TestChinaTreaty:
         b = benefits[0]
         assert b.article_id == "20(c)"
         assert b.exempt_amount == 5000.0
-        assert b.requires_form_8833 is True  # threshold is 0
+        assert b.requires_form_8833 is False  # waived for students: Reg. 301.6114-1(c)
         assert b.applies_after_saving_clause is False
 
     def test_china_art_19_3yr_expires(self, evaluator):
@@ -221,17 +221,7 @@ class TestNoTreaty:
         assert benefits == []
 
 
-class TestForm8833Aggregator:
-    def test_8833_aggregator_true_when_any_benefit_triggers(self, evaluator):
-        benefits = evaluator.evaluate(
-            country="CN",
-            visa_type="F-1",
-            residency_status="nonresident_alien",
-            years_since_arrival=2,
-            gross_by_category={"student_personal_services": 30000.0},
-        )
-        assert TreatyEvaluator.aggregate_form_8833_required(benefits) is True
-
+class TestAggregators:
     def test_total_exempt_by_category(self, evaluator):
         benefits = evaluator.evaluate(
             country="CN",

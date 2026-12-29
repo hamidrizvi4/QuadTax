@@ -36,7 +36,7 @@ class MockParseResponse:
         self.choices = [MockChoice(parsed_obj)]
 
 
-def _llm_router(model, messages, response_format, temperature=0.0):
+def _llm_router(model, messages, response_format, temperature=0.0, **_):
     if response_format == I94DayCountParams:
         return MockParseResponse(
             I94DayCountParams(days_current_year=300, days_minus_1=200, days_minus_2=0)
@@ -119,8 +119,8 @@ class TestChinaArt20cFixture:
         assert state.treaty.country == "CN"
         assert state.treaty.article_number == "20(c)"
         assert state.treaty.exempt_amount_applied == 5000.0
-        assert state.treaty.requires_form_8833 is True
-        assert "8833" in state.forms_required
+        assert state.treaty.requires_form_8833 is False
+        assert "8833" not in state.forms_required
 
         # Saving-clause exception flag is present on the benefit (would carry
         # over to year-6 resident-alien case).
@@ -131,19 +131,18 @@ class TestChinaArt20cFixture:
         )
 
         # --- L6: ECI reduced by $5k, taxed at NRA single TY2025 brackets ---
-        # $25,000 across the 2025 brackets:
-        #   10% on first $11,925 = $1,192.50
-        #   12% on remaining $13,075 = $1,569.00
-        # Total ECI tax = $2,761.50 → rounded $2,762
-        assert state.tax.eci_tax_liability == 2762.0
+        # $25,000 less $1,800 state and local tax (Schedule A) = $23,200.
+        # Tax-table row 23,200-23,250, midpoint 23,225:
+        #   10% of $11,925 + 12% of $11,300 = $2,548.50 → $2,549
+        assert state.tax.eci_tax_liability == 2549.0
         assert state.tax.fdap_tax_liability == 0.0
-        assert state.tax.total_tax_liability == 2762.0
+        assert state.tax.total_tax_liability == 2549.0
 
         # --- L7: refund = withholding − liability --------------------------
         # Convention: refund_or_owed = liability − credits; negative means refund.
-        # $2,762 − $4,500 = −$1,738 → refund of $1,738.
+        # $2,549 − $4,500 = −$1,951 → refund of $1,951.
         assert state.tax.total_withholding_credits == 4500.0
-        assert state.tax.refund_or_owed == -1738.0
+        assert state.tax.refund_or_owed == -1951.0
 
         # --- L8: FICA exempt, Form 843 path --------------------------------
         assert state.fica.is_exempt is True

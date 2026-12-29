@@ -13,6 +13,12 @@ from src.assembly.mailing_packager import (
 from src.orchestrator.state import ReturnStateObject
 
 
+@pytest.fixture(autouse=True)
+def _with_us_income(monkeypatch):
+    """These states carry no income totals; form selection is tested in test_form_list."""
+    monkeypatch.setattr("src.assembly.form_list.needs_1040nr", lambda state: True)
+
+
 def _drop_field_maps(state: ReturnStateObject, forms_dir: Path) -> None:
     """Emit field-map JSONs into ``forms_dir`` so the packager has something to merge."""
     from src.assembly.form_populator import FormPopulator
@@ -90,7 +96,6 @@ def _build_china_art20c_nyu_state() -> ReturnStateObject:
     state.ny.ny_source_wages = 30000.0
     state.ny.ny_source_income = 30000.0
     state.ny.ny_agi = 30000.0
-    state.ny.ny_treaty_addback = 5000.0
     state.ny.ny_standard_deduction = 8000.0
     state.ny.ny_taxable_income = 22000.0
     state.ny.ny_tax_resident_basis = 1045.0
@@ -211,8 +216,8 @@ class TestFICAPacket:
 
         pkg = MailingPackager(tax_year=2025).assemble(state, forms_dir, tmp_path / "out")
         assert pkg.fica_843 is not None
-        # 843 mails to Cincinnati per current IRS guidance.
-        assert pkg.fica_843.mailing_address["city_state_zip"].startswith("Cincinnati")
+        # FICA claims by nonresidents mail to Ogden (IRS Pub 519, chapter 8).
+        assert pkg.fica_843.mailing_address["city_state_zip"].startswith("Ogden")
         text = Path(pkg.fica_843.cover_sheet).read_text()
         assert "Form 8316" in text
         assert "SEPARATELY" in text

@@ -271,11 +271,6 @@ class TreatyEvaluator:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def aggregate_form_8833_required(benefits: List[AppliedTreatyBenefit]) -> bool:
-        """Return True if any benefit individually triggers a Form 8833."""
-        return any(b.requires_form_8833 for b in benefits)
-
-    @staticmethod
     def total_exempt_by_category(
         benefits: List[AppliedTreatyBenefit],
     ) -> Dict[TreatyCategory, float]:

@@ -222,7 +222,7 @@ class TestPostL6:
 
     def test_tax_exceeds_income_flagged(self):
         state = ReturnStateObject()
-        state.income.total_w2_wages = 30000.0
+        state.income.eci_taxable_total = 30000.0
         state.tax.total_tax_liability = 50000.0
         validate_post_l6(state)
         assert any("exceeds total" in r for r in state.requires_human_review)

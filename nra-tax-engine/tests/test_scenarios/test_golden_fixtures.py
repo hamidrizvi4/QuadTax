@@ -38,7 +38,7 @@ class _MockResp:
 
 def _build_router(mocked: dict):
     """Return a side_effect function that maps response_format → parsed model."""
-    def router(model, messages, response_format, temperature=0.0):
+    def router(model, messages, response_format, temperature=0.0, **_):
         if response_format == I94DayCountParams:
             payload = mocked.get("I94DayCountParams") or {
                 "days_current_year": 0,

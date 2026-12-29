@@ -7,9 +7,8 @@ Test that:
 3. Failed layers are properly removed when layer succeeds
 """
 
-import pytest
-from unittest.mock import MagicMock, patch
-from src.orchestrator.engine import TaxEngine, ExtractionConfidenceError
+from unittest.mock import MagicMock
+from src.orchestrator.engine import TaxEngine
 from src.orchestrator.state import ReturnStateObject
 from src.agents._llm_safety import ExtractionConfidenceError as LLMConfidenceError
 def test_extraction_confidence_error_tracks_failed_layer():

@@ -363,24 +363,26 @@ def build_fields(
         add("identity.itin", "ITIN", _YOU, "tin")
     else:
         add("identity.ssn", "Social Security number", _YOU, "tin",
-            help="No SSN or ITIN? Leave it empty and we add Form W-7 to apply for an ITIN.")
+            help="No SSN or ITIN? Leave it empty and we add Form W-7 to apply for an ITIN."
+            if has_income else "Leave it empty if you have none.")
     add("identity.country_of_citizenship", "Citizenship", _YOU, "country", required=True)
     add("identity.country_of_tax_residence", "Country where you pay tax outside the US", _YOU,
         "country", required=True, help="Decides your tax treaty. Usually your home country.")
     add("identity.passport_number", "Passport number", _YOU, required=True)
     add("identity.passport_country", "Passport issued by", _YOU, "country", required=True)
     add("identity.occupation", "Occupation", _YOU, required=True)
-    no_tin = {"identity.ssn": [""], "identity.itin": [""]}
-    add("identity.country_of_birth", "Country of birth", _YOU, "country", required=True,
-        show_if=no_tin)
-    add("identity.sex", "Sex, as in your passport", _YOU, "choice", required=True, show_if=no_tin,
-        choices=[Choice(label="Female", sets={"identity.sex": "F"}),
-                 Choice(label="Male", sets={"identity.sex": "M"})])
-    add("identity.passport_expiration", "Passport expires on", _YOU, "date", required=True,
-        show_if=no_tin)
-    add("identity.visa_number", "Visa number", _YOU, ask=True, show_if=no_tin,
-        help="The red number on the visa in your passport.")
-    add("identity.visa_expiration", "Visa expires on", _YOU, "date", ask=True, show_if=no_tin)
+    if has_income:  # Form W-7; Form 8843 on its own needs no tax number
+        no_tin = {"identity.ssn": [""], "identity.itin": [""]}
+        add("identity.country_of_birth", "Country of birth", _YOU, "country", required=True,
+            show_if=no_tin)
+        add("identity.sex", "Sex, as in your passport", _YOU, "choice", required=True, show_if=no_tin,
+            choices=[Choice(label="Female", sets={"identity.sex": "F"}),
+                     Choice(label="Male", sets={"identity.sex": "M"})])
+        add("identity.passport_expiration", "Passport expires on", _YOU, "date", required=True,
+            show_if=no_tin)
+        add("identity.visa_number", "Visa number", _YOU, ask=True, show_if=no_tin,
+            help="The red number on the visa in your passport.")
+        add("identity.visa_expiration", "Visa expires on", _YOU, "date", ask=True, show_if=no_tin)
     add("identity.daytime_phone", "Phone", _YOU, help="Printed next to your signature.")
     add("identity.us_address_line1", "US street address", _YOU, ask=True,
         help="Moved away from the US? Leave it empty, then mail goes to your home address.")

@@ -1,4 +1,4 @@
-"""Tests for the NY tax math (brackets, treaty add-back, allocation, NYC/Yonkers)."""
+"""Tests for the NY tax math (brackets, allocation, NYC/Yonkers)."""
 
 from decimal import Decimal
 
@@ -28,16 +28,6 @@ class TestNYTaxMath:
         #   Total ≈ $1,045
         assert r.ny_taxable_income == Decimal("22000")
         assert r.ny_tax_resident_basis == pytest.approx(Decimal("1045"), abs=Decimal("1"))
-
-    def test_treaty_addback_increases_ny_agi(self, calc):
-        """Federal $25k AGI + $5k treaty addback → NY AGI = $30k."""
-        r = calc.compute(
-            federal_agi=25000.0,
-            federal_treaty_exemption=5000.0,
-            ny_residency_status="resident",
-        )
-        assert r.ny_agi == Decimal("30000")
-        assert r.ny_treaty_addback == Decimal("5000")
 
     def test_nonresident_apportionment(self, calc):
         """F-1 at NYU with $30k wages — 100% NY-source — equals resident tax for that AGI."""

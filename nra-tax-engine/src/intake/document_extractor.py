@@ -403,40 +403,18 @@ class DocumentExtractor:
 
     # -- Public API ---------------------------------------------------------
 
-    def extract_w2(self, file_bytes: bytes, filename: str, tax_year: int = 2025) -> W2Extracted:
-        return self._extract_as("w2", file_bytes, filename, tax_year)
-
-    def extract_1042s(
-        self, file_bytes: bytes, filename: str, tax_year: int = 2025
-    ) -> Form1042SExtracted:
-        return self._extract_as("1042s", file_bytes, filename, tax_year)
-
-    def extract_1099(
-        self, file_bytes: bytes, filename: str, tax_year: int = 2025
-    ) -> Form1099Extracted:
-        return self._extract_as("1099", file_bytes, filename, tax_year)
-
-    def extract_i94(self, file_bytes: bytes, filename: str, tax_year: int = 2025) -> I94Extracted:
-        return self._extract_as("i94", file_bytes, filename, tax_year)
-
-    def _extract_as(self, doc_type: str, file_bytes: bytes, filename: str, tax_year: int):
-        data = self._extract(self.parser.load(file_bytes, filename), doc_type)
-        self._finish(doc_type, data, tax_year)
-        return data
-
     def read_file(
         self,
         file_bytes: bytes,
         filename: str,
         tax_year: int = 2025,
-        hint: Optional[DocType] = None,
     ) -> OcrResult:
         """One file, never raising: a bad scan must not lose the other documents."""
         report = FileReport(filename=filename)
         result = OcrResult(files=[report])
         try:
             doc = self.parser.load(file_bytes, filename)
-            report.doc_type = hint or self.classify(doc)
+            report.doc_type = self.classify(doc)
             report.label = DOC_LABELS[report.doc_type]
             if report.doc_type == "other":
                 report.status = "ignored"

@@ -4,7 +4,7 @@ import time
 from unittest.mock import MagicMock
 import pytest
 
-from src.agents.l3_income import IncomeAgent, W2Data, Form1042SData, Form1099Data
+from src.agents.l3_income import IncomeAgent, W2Data, Form1042SData
 from src.orchestrator.state import ReturnStateObject
 
 
@@ -27,7 +27,7 @@ def _keyed_side_effect(*maps, delay=0.0):
     for m in maps:
         lookup.update(m)
 
-    def _side_effect(*, model, messages, response_format, temperature):
+    def _side_effect(*, model, messages, response_format, temperature, **_):
         if delay:
             time.sleep(delay)
         user_content = messages[1]["content"]
@@ -59,7 +59,7 @@ class TestIncomeAgent:
             box_6_medicare_withheld=0.0
         )
 
-        # Fake 1042-S Data #1: A standard taxable stipend (Code 16, FDAP)
+        # Fake 1042-S Data #1: A standard taxable stipend (Code 16, ECI for F/J/M/Q)
         fake_1042s_1 = Form1042SData(
             box_1_income_code=16,
             box_2_gross_income=5000.0,
@@ -98,7 +98,7 @@ class TestIncomeAgent:
             w2_ocr_texts=["FAKE W-2 TEXT"],
             form_1042s_ocr_texts=["FAKE 1042-S TEXT 1", "FAKE 1042-S TEXT 2"],
             requires_services=False,
-            is_qualified_expense=False, # This means the Code 16 will route to FDAP
+            is_qualified_expense=False, # taxable, at graduated rates
             current_state=state
         )
         
@@ -108,13 +108,12 @@ class TestIncomeAgent:
         # State Assertion:
         # W-2 Wages = 15000
         # 1042-S Gross = 5000 + 2000 = 7000
-        # ECI Total = W-2 + Code 18 = 15000 + 2000 = 17000
-        # FDAP Total = Code 16 (Not qualified, no services) = 5000
+        # ECI Total = W-2 + Code 18 + Code 16 = 15000 + 2000 + 5000 = 22000
         # Excluded = 0
         assert updated_state.income.total_w2_wages == 15000.0
         assert updated_state.income.total_1042s_gross == 7000.0
-        assert updated_state.income.eci_taxable_total == 17000.0
-        assert updated_state.income.fdap_taxable_total == 5000.0
+        assert updated_state.income.eci_taxable_total == 22000.0
+        assert updated_state.income.fdap_taxable_total == 0.0
         assert updated_state.income.exempt_scholarship_total == 0.0
         assert "L3" in updated_state.completed_layers
 
@@ -230,13 +229,10 @@ class TestIncomeAgent:
         expected_1042s_gross = sum(100.0 * (i + 1) for i in range(5))  # 100+200+...+500
         assert updated_state.income.total_1042s_gross == expected_1042s_gross
 
-        # ECI = W-2 total + gross from even-indexed (code 18) 1042-S docs (i=0,2,4 -> amounts 100,300,500)
-        expected_eci = expected_w2_total + (100.0 + 300.0 + 500.0)
-        assert updated_state.income.eci_taxable_total == expected_eci
-
-        # FDAP = gross from odd-indexed (code 16, unqualified) docs (i=1,3 -> amounts 200,400)
-        expected_fdap = 200.0 + 400.0
-        assert updated_state.income.fdap_taxable_total == expected_fdap
+        # Codes 18 (wages) and 16 (taxable scholarship) are both effectively
+        # connected income for a student, so every document counts.
+        assert updated_state.income.eci_taxable_total == expected_w2_total + expected_1042s_gross
+        assert updated_state.income.fdap_taxable_total == 0.0
 
         # Withholding must likewise reflect every document, not a subset
         # that a mixed-up mapping might have silently dropped or duplicated.
@@ -291,7 +287,7 @@ class TestIncomeAgent:
             box_4_ss_withheld=0.0, box_6_medicare_withheld=0.0,
         )
 
-        def side_effect(*, model, messages, response_format, temperature):
+        def side_effect(*, model, messages, response_format, temperature, **_):
             user_content = messages[1]["content"]
             if "BAD" in user_content:
                 raise RuntimeError("simulated OCR extraction failure")

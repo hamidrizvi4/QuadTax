@@ -25,7 +25,7 @@ class _MockResp:
         self.choices = [_MockChoice(p)]
 
 
-def _router_w2_oversize(model, messages, response_format, temperature=0.0):
+def _router_w2_oversize(model, messages, response_format, temperature=0.0, **_):
     if response_format == I94DayCountParams:
         return _MockResp(
             I94DayCountParams(days_current_year=300, days_minus_1=200, days_minus_2=0)
@@ -121,7 +121,7 @@ class TestAuditTrailPersists:
         mock_generate.return_value = []
         mock_llm = MagicMock()
 
-        def router_normal(model, messages, response_format, temperature=0.0):
+        def router_normal(model, messages, response_format, temperature=0.0, **_):
             if response_format == I94DayCountParams:
                 return _MockResp(
                     I94DayCountParams(days_current_year=300, days_minus_1=200, days_minus_2=0)

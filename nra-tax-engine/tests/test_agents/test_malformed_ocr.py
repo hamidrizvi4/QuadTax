@@ -155,23 +155,19 @@ class TestL1NonEnglishAndGarbledInputIsForwarded:
         client.beta.chat.completions.parse.assert_called_once()
         assert "L1" in updated.completed_layers
 
-    def test_empty_ocr_text_still_calls_llm_and_does_not_crash(self):
+    def test_no_travel_dates_asks_for_them_without_calling_the_llm(self):
         client = _client_returning(
             I94DayCountParams(days_current_year=0, days_minus_1=0, days_minus_2=0)
         )
-        agent = ResidencyAgent(llm_client=client)
-        state = ReturnStateObject()
-
-        updated = agent.process_residency(
+        updated = ResidencyAgent(llm_client=client).process_residency(
             i94_ocr_text=EMPTY_OCR_TEXT,
-            tax_year=2024,
+            tax_year=2025,
             visa_type="H-1B",
-            first_us_arrival_year=2024,
-            current_state=state,
+            first_us_arrival_year=2025,
+            current_state=ReturnStateObject(),
         )
-        assert updated.residency.days_present_current_year == 0
-        validate_post_l1(updated)
-        assert updated.requires_human_review == []
+        client.beta.chat.completions.parse.assert_not_called()
+        assert "Travel dates are missing" in updated.requires_human_review[0]
 
     def test_binary_noise_ocr_text_forwarded_verbatim(self):
         client = _client_returning(

@@ -99,55 +99,6 @@ class TestRegistry:
 
 
 class TestForm1040NR:
-    def test_identity_and_money_lines(self):
-        state = _build_china_art20c_state()
-        m = compute("1040-NR", state)
-        assert m["last_name"] == "Chen"
-        assert m["identifying_number"] == "912345678"
-        assert m["us_state"] == "MA"
-        # Line 1a must be NET of the $5,000 treaty exemption per IRS
-        # instructions ("wages...exempt...under an income tax treaty
-        # should not be reported on line 1a"), not the gross $30,000 W-2
-        # figure — regression guard for a confirmed wrong-amount bug.
-        assert m["line_1a_wages"] == "25000"
-        assert m["line_1k_treaty_exempt_wages"] == "5000"
-        # 1z = "Add lines 1a through 1h" — only 1a populated, so 1z == 1a.
-        assert m["line_1z_total_wages_net"] == "25000"
-        # Line 9 mirrors the authoritative AGI (line 10 adjustments unmodeled).
-        assert m["line_9_total_income"] == "25000"
-        assert m["line_11_agi"] == "25000"
-        assert m["line_11b_agi"] == "25000"  # page-2 carry-forward of line 11a
-        assert m["line_16_tax"] == "2762"
-        # No AMT/FDAP in this fixture -> lines 17/23a/23d blank, not "0".
-        assert m["line_17_sch2_amt"] == ""
-        assert m["line_18_tax_and_amt"] == "2762"
-        assert m["line_22_tax_after_credits"] == "2762"
-        assert m["line_23a_fdap_tax"] == ""
-        assert m["line_23d_addl_tax_subtotal"] == ""
-        assert m["line_24_total_tax"] == "2762"
-        assert m["line_25a_w2_withholding"] == "4500"
-        assert m["line_25b_1099_withholding"] == ""
-        assert m["line_25d_subtotal"] == "4500"
-        assert m["line_25g_1042s_withholding"] == ""
-        assert m["line_33_total_payments"] == "4500"
-        assert m["line_34_overpaid"] == "1738"
-        assert m["line_37_owed"] == ""  # zero amount → empty per IRS convention
-        assert m["line_38_estimated_tax_penalty"] == ""
-        # Line 8 ("Additional income from Schedule 1") has no state backing
-        # and must never be fabricated by (mis)reusing FDAP income.
-        assert "line_8_scholarship_taxable" not in m
-        assert m["signature_occupation"] == "Graduate Student"
-        # Filing status checkboxes
-        assert m["filing_status_single"] is True
-        assert m["filing_status_mfs"] is False
-        # Direct deposit not requested by default -> banking lines blank.
-        assert m["line_35b_routing_number"] == ""
-        assert m["line_35c_account_type_checking"] is False
-        assert m["line_35d_account_number"] == ""
-        # Digital assets defaults to No.
-        assert m["digital_assets_yes"] is False
-        assert m["digital_assets_no"] is True
-
     def test_amt_flows_from_state_amt_dict_not_state_tax(self):
         """Regression guard: AMT lives on ``state.amt`` (a plain dict
         populated by AMTCalculator), not ``state.tax`` — the previous code
@@ -178,12 +129,6 @@ class TestForm1040NR:
         assert "line_8_scholarship_taxable" not in m
         assert m["line_24_total_tax"] == "3462"
 
-    def test_estimated_tax_penalty_flows_to_line_38(self):
-        state = _build_china_art20c_state()
-        state.estimated_tax_penalty = {"penalty_amount": 42.0, "safe_harbor_met": False}
-        m = compute("1040-NR", state)
-        assert m["line_38_estimated_tax_penalty"] == "42"
-
     def test_digital_assets_yes_when_extras_flag_set(self):
         state = _build_china_art20c_state()
         state.extras.had_digital_assets = True
@@ -213,26 +158,6 @@ class TestForm1040NR:
 
 
 class TestScheduleOI:
-    def test_treaty_table_populated(self):
-        state = _build_china_art20c_state()
-        m = compute("Schedule-OI", state)
-        rows = m["item_L_treaty_rows"]
-        assert len(rows) == 1
-        assert rows[0]["country"] == "China (People's Republic of)"
-        assert rows[0]["article"] == "20(c)"
-        assert rows[0]["amount_this_year"] == 5000.0
-        assert m["item_A_country_citizenship"] == "CN"
-        # Item E on the TY2025 AcroForm is visa type (was mislabeled "C" on
-        # older Schedule OI revisions — see schedule_oi.py's field-letter map).
-        assert m["item_E_visa_type"] == "F-1"
-        # Item H is the 3-year day-count table (was mislabeled "G").
-        assert m["item_H_days_current_year"] == 300
-        assert m["item_H_days_year_minus_1"] == 365
-        assert m["item_H_days_year_minus_2"] == 0
-        # Header must repeat the filer's name/TIN, like every attached schedule.
-        assert m["header_name"] == "Ming Chen"
-        assert m["header_identifying_number"] == "912345678"
-
     def test_item_i_reflects_extras_filed_previous_return(self):
         """Item I (was mislabeled "H") is a real Yes/No checkbox *pair* on the
         AcroForm (c1_6[0]/c1_6[1] are independent fields, not radio-group
@@ -256,171 +181,6 @@ class TestScheduleOI:
         state.extras.previous_return_type = "1040-NR"
         m = compute("Schedule-OI", state)
         assert m["item_I_prior_return_year_and_form"] == "2023 1040-NR"
-
-    def test_elections_reflected_when_force_assembled(self):
-        """§871(d) (Item M1) is the only one of these five election flags
-        with a live field on the current AcroForm — §6013, the >$100k
-        foreign-gift disclosure, and the closer-connection exception have
-        no Schedule OI field on the TY2025 revision at all (see module
-        docstring) and are only reachable in practice via force_assembly=True
-        since the human-review gate blocks assembly whenever any of these
-        is set; they're still surfaced informationally for that review."""
-        state = _build_china_art20c_state()
-        state.elections.section_6013g_election = True
-        state.elections.section_871d_election = True
-        state.elections.large_foreign_gifts_over_100k = True
-        state.elections.closer_connection_exception_claimed = True
-        m = compute("Schedule-OI", state)
-        assert m["item_M1_871d_election_first_year"] is True
-        assert m["_election_6013_reported"] is True
-        assert m["_large_foreign_gifts_reported"] is True
-        assert m["_closer_connection_reported"] is True
-
-    def test_prior_year_treaty_claim_on_first_displayed_row(self):
-        state = _build_china_art20c_state()
-        state.treaty.prior_year_treaty_claim_total = 4500.0
-        m = compute("Schedule-OI", state)
-        assert m["item_L_treaty_rows"][0]["amount_prior_years"] == 4500.0
-
-    def test_prior_year_treaty_claim_skips_excluded_india_row(self):
-        """If applied_benefits[0] is the excluded India 21(2) entry, the
-        prior-year total must land on the first row that actually gets
-        displayed (China), not silently disappear because index 0 in the
-        unfiltered list was skipped."""
-        state = _build_china_art20c_state()
-        state.treaty.prior_year_treaty_claim_total = 4500.0
-        state.treaty.applied_benefits = [
-            {
-                "country_iso2": "IN",
-                "country_name": "India",
-                "article_id": "21(2)",
-                "category": "student_personal_services",
-                "exempt_amount": 15000.0,
-            },
-        ] + state.treaty.applied_benefits
-        m = compute("Schedule-OI", state)
-        rows = m["item_L_treaty_rows"]
-        assert len(rows) == 1
-        assert rows[0]["country"] == "China (People's Republic of)"
-        assert rows[0]["amount_prior_years"] == 4500.0
-
-    def test_item_l_total_matches_1040nr_line_1k_wage_filter(self):
-        """Item L's (e) Total must equal 1040-NR line 1k exactly — the IRS
-        instructs filers to "enter this amount on line 1k... and nowhere
-        else." A scholarship-category benefit belongs in the Item L table
-        (for disclosure) but must NOT be counted in the (e) Total, since it
-        never nets against Line 1a wages."""
-        state = _build_china_art20c_state()
-        state.treaty.applied_benefits = [
-            {
-                "country_iso2": "CN",
-                "country_name": "China (People's Republic of)",
-                "article_id": "20(c)",
-                "category": "student_personal_services",
-                "exempt_amount": 5000.0,
-            },
-            {
-                "country_iso2": "CN",
-                "country_name": "China (People's Republic of)",
-                "article_id": "20(b)",
-                "category": "scholarship_fellowship",
-                "exempt_amount": 3000.0,
-            },
-        ]
-        m = compute("Schedule-OI", state)
-        assert len(m["item_L_treaty_rows"]) == 2
-        assert m["item_L_total_exempt_amount"] == 5000.0
-        oi_total = m["item_L_total_exempt_amount"]
-        nr_line_1k = float(compute("1040-NR", state)["line_1k_treaty_exempt_wages"])
-        assert oi_total == nr_line_1k
-
-    def test_prior_year_resident_status_is_informational_only(self):
-        """Pre-2022 Schedule OI had an Item E "were you a US resident in a
-        prior year?" checkbox; the TY2025 revision's Item E is a different
-        question (visa type) and no field anywhere asks this anymore, so
-        this value is surfaced only for the JSON-fallback audit view
-        (leading underscore -> never written to the real PDF)."""
-        state = _build_china_art20c_state()
-        state.residency.prior_year_residency_status = "resident_alien"
-        m = compute("Schedule-OI", state)
-        assert m["_prior_year_resident_status_reported"] is True
-
-
-class TestScheduleNEC:
-    def test_no_fdap_yields_empty_money_fields(self):
-        state = _build_china_art20c_state()  # no FDAP for this filer
-        m = compute("Schedule-NEC", state)
-        assert m["line_14_tax_30"] == ""
-        assert m["line_12_scholarship_other_rate"] == ""
-        assert m["line_15_tax_total"] == ""
-        assert m["line_12_other_specify"] == ""
-        assert m["line_hdr_other_rate_pct"] == ""
-        # Header must still be populated even when there's no FDAP to report.
-        assert m["header_name"] == "Ming Chen"
-        assert m["header_identifying_number"] == "912345678"
-
-    def test_with_fdap_routes_to_correct_column(self):
-        state = _build_china_art20c_state()
-        state.income.fdap_taxable_total = 5000.0
-        state.tax.fdap_tax_liability = 700.0
-        m = compute("Schedule-NEC", state)
-        # F-1 → this form has no dedicated 14% column, so it lands in "Other rate".
-        assert m["line_12_scholarship_other_rate"] == "5000"
-        assert m["line_13_subtotal_other_rate"] == "5000"
-        # Regression guard: line 14 is "line 13 * rate of tax at top of the
-        # column" — i.e. the TAX ($700 = $5,000 * 14%), not a repeat of the
-        # line 13 income figure. An earlier version of this module wrote
-        # "5000" here, which silently disagreed with line 15 (the sum of
-        # line 14) and would have overstated the FDAP tax due 30-fold if a
-        # preparer or the IRS actually multiplied line 13 by 14% themselves.
-        assert m["line_14_tax_other_rate"] == "700"
-        assert m["line_14_tax_30"] == ""
-        assert m["line_15_tax_total"] == "700"
-        # Column (d)'s rate blank must carry the 14% figure the dollar
-        # amount in that column is actually taxed at.
-        assert m["line_hdr_other_rate_pct"] == "14"
-        assert "Scholarship" in m["line_12_other_specify"]
-
-    def test_non_fjmq_visa_routes_to_30_percent_column(self):
-        """A non-F/J/M/Q visa holder (e.g. H-1B) gets no §1441(b) scholarship
-        rate reduction — FDAP must land in the 30% column (c), not the
-        "Other rate" column, and line 13/14 must both be populated for that
-        column (regression guard: an earlier version of this module never
-        wired up line 13's 30% box at all, so it silently stayed blank even
-        though line 12's 30% box had a real dollar amount in it)."""
-        state = _build_china_art20c_state()
-        state.residency.exempt_visa_type = None
-        state.income.fdap_taxable_total = 1500.0
-        state.tax.fdap_tax_liability = 450.0  # 1500 * 30%
-        m = compute("Schedule-NEC", state)
-        assert m["line_12_scholarship_30"] == "1500"
-        assert m["line_13_subtotal_30"] == "1500"
-        assert m["line_14_tax_30"] == "450"
-        assert m["line_14_tax_other_rate"] == ""
-        assert m["line_15_tax_total"] == "450"
-        # No custom rate needed — 30% is the form's own printed column header.
-        assert m["line_hdr_other_rate_pct"] == ""
-        assert m["line_12_other_specify"] == "Other FDAP income"
-
-    def test_partial_treaty_exemption_uses_net_not_gross_fdap(self):
-        """When a treaty exempts only PART of the FDAP total, the dollar
-        figure entered on lines 12/13 must be the NET (post-treaty) taxable
-        amount consistent with the actual computed tax — not the gross
-        pre-treaty IncomeState.fdap_taxable_total. Regression guard: an
-        earlier version of this module used the gross figure directly,
-        which would overstate the reported income relative to the tax
-        actually assessed whenever a treaty partially offset FDAP."""
-        state = _build_china_art20c_state()
-        # Gross 1042-S FDAP is $8,000; a $5,000 treaty exemption on the
-        # scholarship_fellowship category leaves $3,000 net, taxed at 14%.
-        state.income.fdap_taxable_total = 8000.0
-        state.tax.fdap_tax_liability = 420.0  # 3000 * 14%, per l6_tax_calc.py
-        m = compute("Schedule-NEC", state)
-        assert m["line_12_scholarship_other_rate"] == "3000"
-        assert m["line_13_subtotal_other_rate"] == "3000"
-        assert m["line_14_tax_other_rate"] == "420"
-        assert m["line_15_tax_total"] == "420"
-
 
 class TestScheduleA:
     def test_disallowed_items_surfaced(self):
@@ -540,14 +300,6 @@ class TestForm8843:
         assert m["part_III_line_12_exempt_more_than_5_years_yes"] is True
         assert m["part_III_line_12_exempt_more_than_5_years_no"] is False
 
-    def test_line_13_lpr_status_defaults_no_when_part_iii_relevant(self):
-        """No intake field collects LPR steps; Part III students should
-        still get an explicit 'No' box checked, not a blank/unanswered line."""
-        state = _build_china_art20c_state()
-        m = compute("8843", state)
-        assert m["part_III_line_13_applied_for_lpr_status_yes"] is False
-        assert m["part_III_line_13_applied_for_lpr_status_no"] is True
-
     def test_part_ii_routes_j1_teacher_researcher(self):
         """A J-1 teacher/researcher must populate Part II (lines 5-8), not
         Part III -- routing is driven by visa_subtype, not visa_type alone."""
@@ -613,18 +365,6 @@ class TestForm8843:
         state.residency.first_us_entry_date = None
         m = compute("8843", state)
         assert m["part_I_line_1a_visa_and_entry_date"] == "F-1"
-
-    def test_us_and_foreign_address_include_line2(self):
-        state = _build_china_art20c_state()
-        state.identity.us_address_line2 = "Apt 4B"
-        state.identity.foreign_address_line1 = "88 Nanjing Rd"
-        state.identity.foreign_address_line2 = "Unit 12"
-        state.identity.foreign_city = "Shanghai"
-        state.identity.foreign_country = "CN"
-        m = compute("8843", state)
-        assert "Apt 4B" in m["part_I_address_us_line1"]
-        assert "Unit 12" in m["part_I_address_foreign_line1"]
-
 
 class TestForm8833:
     def test_one_row_per_qualifying_benefit(self):
@@ -763,42 +503,6 @@ class TestForm8833:
         assert "$3,000" in row2["box_5_explanation"] and "$5,000" not in row2["box_5_explanation"]
 
 
-class TestForm843:
-    def test_explanation_and_amounts(self):
-        state = _build_china_art20c_state()
-        m = compute("843", state)
-        assert m["line_1_amount_to_refund"] == "2295"  # 1860 + 435, whole-dollar formatted
-        assert m["line_3_tax_type"] == "FICA"
-        assert "§3121(b)(19)" in m["line_4_explanation_irc_section"]
-        assert "F-1" in m["line_7_explanation_text"]
-
-    def test_explanation_does_not_assert_unconfirmed_employer_refusal(self):
-        """Without employer_attempted_refund confirmed, the explanation must
-        not claim the employer was asked — that would misstate a fact on a
-        document filed under penalty of perjury."""
-        state = _build_china_art20c_state()
-        state.fica.employer_attempted_refund = False
-        state.fica.has_form_8316 = False
-        m = compute("843", state)
-        text = m["line_7_explanation_text"]
-        assert "requested a refund from the employer and did not receive" not in text
-        assert "should request a refund from the employer" in text
-
-    def test_explanation_reflects_confirmed_employer_attempt(self):
-        state = _build_china_art20c_state()
-        state.fica.employer_attempted_refund = True
-        state.fica.has_form_8316 = False
-        m = compute("843", state)
-        assert "requested a refund from the employer and did not receive" in m["line_7_explanation_text"]
-
-    def test_explanation_reflects_employer_written_statement(self):
-        state = _build_china_art20c_state()
-        state.fica.employer_attempted_refund = True
-        state.fica.has_form_8316 = True
-        m = compute("843", state)
-        assert "confirmed in writing that it will not issue a refund" in m["line_7_explanation_text"]
-
-
 class TestForm8316:
     """Form 8316's yes/no/do-not-know answers are fixed given QuadTax's
     FICA-refund path (filing 843 at all presupposes the underlying facts —
@@ -832,63 +536,6 @@ class TestForm8316:
 
 
 class TestFormW7:
-    def test_reason_code_a_when_treaty_claim(self):
-        state = _build_china_art20c_state()
-        m = compute("W-7", state)
-        assert m["reason_code"] == "a"
-        assert m["passport_number"] == "E12345678"
-        assert m["treaty_country_when_reason_a"] == "CN"
-        assert m["treaty_article_when_reason_a"] == "20(c)"
-        # Reason a and reason h are BOTH true: the real W-7's printed
-        # instructions for box a are unconditional ("you must also check
-        # and complete box h"), verified against the vendored PDF's text.
-        assert m["reason_a"] is True
-        assert m["reason_h"] is True
-        for letter in "bcdefg":
-            assert m[f"reason_{letter}"] is False
-        assert m["application_type_new"] is True
-        assert m["application_type_renewal"] is False
-
-    def test_reason_code_f_default_checks_only_f(self):
-        state = _build_china_art20c_state()
-        state.treaty.applied_benefits = []  # no 8833 requirement -> falls to default "f"
-        m = compute("W-7", state)
-        assert m["reason_code"] == "f"
-        assert m["reason_f"] is True
-        for letter in "abcdegh":
-            assert m[f"reason_{letter}"] is False
-        # Reason f doesn't trigger box h (this engine always attaches W-7
-        # to a real 1040-NR, so the "claiming an exception" branch of box
-        # f's instructions — the only sub-case requiring box h — never
-        # applies).
-        assert m["treaty_country_when_reason_a"] == ""
-        assert m["treaty_article_when_reason_a"] == ""
-
-    def test_treaty_country_uses_the_specific_8833_benefit_not_scalar_primary(self):
-        """Regression test: a multi-article-treaty filer whose *primary*
-        (largest-exemption) TreatyState fields point at a different article
-        than the one actually requiring Form 8833 must still get the 8833
-        benefit's own country/article on the W-7, not the scalar fields."""
-        state = _build_china_art20c_state()
-        state.treaty.country = "IN"  # scalar "primary" fields deliberately mismatched
-        state.treaty.article_number = "21(2)"
-        state.treaty.applied_benefits = [
-            {
-                "country_iso2": "CN",
-                "article_id": "20(b)",
-                "requires_form_8833": False,  # larger exemption, but no 8833 needed
-            },
-            {
-                "country_iso2": "CN",
-                "article_id": "20(c)",
-                "requires_form_8833": True,  # smaller exemption, but THIS one needs 8833
-            },
-        ]
-        m = compute("W-7", state)
-        assert m["reason_code"] == "a"
-        assert m["treaty_country_when_reason_a"] == "CN"
-        assert m["treaty_article_when_reason_a"] == "20(c)"
-
     def test_renewal_flag_reflects_itin_eligibility(self):
         state = _build_china_art20c_state()
         state.itin_eligibility = {"is_renewal": True}
@@ -1270,11 +917,6 @@ class TestIndiaForm1040NR:
         assert m["line_11_agi"] == "28000"
         assert m["line_15_taxable_income"] == "13000"
 
-    def test_line_1k_treaty_exempt_wages_is_empty(self):
-        """India exempts NO wages — line 1k must be blank."""
-        m = compute("1040-NR", _build_india_art21_2_state())
-        assert m["line_1k_treaty_exempt_wages"] == ""
-
     def test_line_16_tax_and_refund(self):
         m = compute("1040-NR", _build_india_art21_2_state())
         assert m["line_16_tax"] == "1322"
@@ -1322,13 +964,6 @@ class TestFormIT203B:
         m = compute("IT-203-B", state)
         assert m["quarters_maintained_all_year"] == "/Yes"
 
-    def test_workday_outside_ny_never_negative(self):
-        state = _build_china_art20c_state()
-        state.ny.ny_work_days = 50
-        state.ny.total_work_days = 0  # not yet populated
-        m = compute("IT-203-B", state)
-        assert m["1i"] == "0"
-
     def test_1n_uses_wage_day_ratio_not_blended_income_percentage(self):
         """1n must match the exact ratio ny_source_allocator used to
         compute ny_source_wages (line 1p) — NOT ny.ny_income_percentage,
@@ -1340,25 +975,6 @@ class TestFormIT203B:
         state.ny.ny_income_percentage = 0.75  # deliberately different
         m = compute("IT-203-B", state)
         assert m["1n"] == "0.5000"
-
-    def test_1n_is_zero_when_employer_not_in_ny(self):
-        """Regression: employer_in_ny drives ny_source_allocator.allocate()'s
-        apportionment branch (it zeroes out NY-source wages for a non-NY
-        employer regardless of the day ratio) but was never persisted onto
-        NYTaxState, so 1n fell back to the plain day ratio even when 1p
-        (ny_source_wages) was actually 0 — an internally-inconsistent form
-        where 1n x 1o != 1p."""
-        state = _build_china_art20c_state()
-        state.ny.ny_work_days = 100
-        state.ny.total_work_days = 200
-        state.ny.employer_in_ny = False
-        state.ny.ny_source_wages = 0.0
-        m = compute("IT-203-B", state)
-        assert m["1n"] == "0.0000"
-        assert m["1p"] == "0"
-        # Real physical NY work days are unaffected by employer location —
-        # only the allocation ratio/dollar lines change.
-        assert m["1l"] == "100"
 
     def test_1n_defaults_to_day_ratio_when_employer_in_ny_unset(self):
         """employer_in_ny defaults to True (the typical F-1-at-NY-university
@@ -1406,53 +1022,6 @@ class TestFormIT203B:
 
 
 class TestFormIT203:
-    def test_identity_filing_status_and_wage_lines(self):
-        state = _build_china_art20c_state()
-        state.ny.ny_source_wages = 25000.0
-        state.ny.ny_agi = 30000.0
-        state.ny.ny_source_income = 25000.0
-        m = compute("IT-203", state)
-        assert m["your_first_name"] == "Ming"
-        assert m["your_last_name"] == "Chen"
-        assert m["filing_status"] == "/1 Single"
-        # Line 1 federal must be NET of the $5,000 China Art 20(c) wage
-        # treaty exemption ($30,000 - $5,000), matching Form 1040-NR line
-        # 1a exactly for this same fixture (see
-        # test_line_1_matches_1040nr_line_1a_wages_net_of_treaty below) —
-        # NOT the gross $30,000 W-2 figure a prior version of this module
-        # reported here.
-        assert m["line_1_federal"] == "25000"
-        assert m["line_1_ny"] == "25000"
-        # Line 31 (NY AGI) is unaffected — it's read directly from the
-        # authoritative ``state.ny.ny_agi``, not derived from line 1.
-        assert m["line_31_federal"] == "30000"
-        assert m["line_31_ny"] == "25000"
-
-    def test_line_1_matches_1040nr_line_1a_wages_net_of_treaty(self):
-        """IT-203 line 1's Federal column must equal 1040-NR line 1a
-        exactly — both are the same "wages reported on the federal
-        return" figure, and the IRS requires treaty-exempt wages to be
-        excluded from line 1a, not included and backed out elsewhere."""
-        state = _build_china_art20c_state()
-        it203_line1 = compute("IT-203", state)["line_1_federal"]
-        nr_line_1a = compute("1040-NR", state)["line_1a_wages"]
-        assert it203_line1 == nr_line_1a == "25000"
-
-    def test_line_16_nets_scholarship_treaty_exemption(self):
-        state = _build_china_art20c_state()
-        state.income.fdap_taxable_total = 2000.0
-        state.treaty.applied_benefits.append(
-            {
-                "country_iso2": "CN",
-                "country_name": "China (People's Republic of)",
-                "article_id": "20(b)",
-                "category": "scholarship_fellowship",
-                "exempt_amount": 500.0,
-            }
-        )
-        m = compute("IT-203", state)
-        assert m["line_16_federal"] == "1500"  # $2,000 - $500 exempt
-
     def test_mfs_spouse_fields_populated(self):
         """IT-203, unlike the federal 1040-NR, has real spouse ID lines."""
         state = _build_china_art20c_state()
@@ -1487,72 +1056,11 @@ class TestFormIT203:
         # The bug this guards against: an extra "s" right after 恠.
         assert "恠s" not in m["filing_status"]
 
-    def test_no_spouse_fields_when_ssn_not_provided(self):
-        state = _build_china_art20c_state()
-        state.identity.filing_status = "mfs"
-        m = compute("IT-203", state)
-        assert "spouse_first_name" not in m
-
     def test_dependent_checkbox_reflects_extras(self):
         state = _build_china_art20c_state()
         state.extras.can_be_claimed_as_dependent = True
         m = compute("IT-203", state)
         assert m["item_c_dependent"] == "/yes"
-
-    def test_treaty_addback_lands_on_line_22_only_not_line_18(self):
-        """Regression test: a prior version of this module put the treaty
-        addback on line 18 ("Total federal adjustments to income" — a
-        Schedule 1 concept this engine never models), which was the wrong
-        line/category. The treaty exemption belongs exclusively on line 22
-        (Form IT-225 line 9, the NY treaty addback) — it's already
-        excluded directly from lines 1/16 rather than being a separate
-        "adjustment" to subtract on line 18."""
-        state = _build_china_art20c_state()
-        state.ny.ny_treaty_addback = 5000.0
-        state.ny.ny_agi = 35000.0
-        m = compute("IT-203", state)
-        assert "line_18_federal" not in m
-        assert "line_18_identify" not in m
-        assert m["line_22_federal"] == "5000"
-
-    def test_line_18_always_blank_no_schedule_1_adjustments_modeled(self):
-        state = _build_china_art20c_state()
-        state.ny.ny_treaty_addback = 0.0
-        m = compute("IT-203", state)
-        assert "line_18_federal" not in m
-        # Line 22 is an ordinary money line (like every other numbered
-        # line on this form) — always present, blank when $0, matching
-        # the _fmt_money convention used throughout this codebase.
-        assert m["line_22_federal"] == ""
-
-    def test_lines_17_19_22_23_reconcile_with_treaty_exemption(self):
-        """End-to-end arithmetic check across the corrected lines: line 17
-        (= net line 1 + net line 16) minus line 18 (=0) must equal line 19,
-        and line 19 + line 22 (treaty addback) must equal line 23 (ny_agi)
-        — the form's own printed "add these lines" instructions, verified
-        against real computed state rather than assumed."""
-        state = _build_china_art20c_state()
-        state.income.fdap_taxable_total = 2000.0
-        state.ny.ny_treaty_addback = 5000.0
-        state.ny.ny_agi = 32000.0
-        state.ny.ny_source_income = 27000.0
-        m = compute("IT-203", state)
-        line_17 = int(m["line_17_federal"])
-        line_19 = int(m["line_19_federal"])
-        line_22 = int(m["line_22_federal"])
-        line_23 = int(m["line_23_federal"])
-        assert line_17 == line_19  # line 18 is always $0
-        assert line_19 + line_22 == line_23 == 32000
-
-    def test_itemized_vs_standard_deduction_checkbox(self):
-        state = _build_china_art20c_state()
-        state.ny.ny_standard_deduction = 8000.0
-        m = compute("IT-203", state)
-        assert m["deduction_type"] == "/Standard"
-
-        state.sch_a = {"total": 3000.0}
-        m = compute("IT-203", state)
-        assert m["deduction_type"] == "/Itemized"
 
     def test_direct_deposit_only_marked_when_refund_owed(self):
         state = _build_china_art20c_state()

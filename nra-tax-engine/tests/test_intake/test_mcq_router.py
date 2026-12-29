@@ -171,7 +171,6 @@ class TestMCQRouter:
         wired the collected data to them."""
         payload = _full_payload()
         payload.banking = IntakeBanking(
-            direct_deposit=True,
             routing_number="021000021",
             account_number="000123456789",
             account_type="checking",

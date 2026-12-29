@@ -1,7 +1,6 @@
 """Tests for the L1 Residency Agent."""
 
 from unittest.mock import MagicMock
-import pytest
 
 from src.agents.l1_residency import ResidencyAgent, I94DayCountParams
 from src.orchestrator.state import ReturnStateObject

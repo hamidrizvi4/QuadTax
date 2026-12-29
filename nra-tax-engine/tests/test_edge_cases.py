@@ -5,13 +5,10 @@ Issue #11: Add comprehensive tests for edge cases using both example-based and p
 
 import pytest
 from hypothesis import given, strategies as st, assume
-from hypothesis.strategies import composite, builds
 from unittest.mock import MagicMock
 from src.agents.l4_treaty import TreatyAgent, TreatyCategoryMapping
 from src.orchestrator.state import ReturnStateObject
 from src.agents.l3_income import IncomeAgent, W2Data
-from src.orchestrator.engine import TaxEngine
-from src.intake.intake_schema import IntakePayload
 
 
 def _mock_classifier(category: str) -> MagicMock:
