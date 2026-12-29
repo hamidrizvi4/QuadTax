@@ -41,7 +41,12 @@ def client_key(request: Request) -> str:
     return get_remote_address(request)
 
 
-limiter = Limiter(key_func=client_key)
+# Counters live in each worker process. Point this at Redis ("redis://...") when
+# running several workers or machines, so they count together.
+limiter = Limiter(
+    key_func=client_key,
+    storage_uri=os.getenv("QUADTAX_RATE_LIMIT_STORAGE", "memory://"),
+)
 
 # POST /ocr calls a paid model once or twice per file, one file per request.
 # POST /submit renders PDFs. Healthz is deliberately not limited.

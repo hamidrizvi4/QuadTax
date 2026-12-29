@@ -22,23 +22,22 @@ process supervisor or shell sources it before `uvicorn`/`gunicorn` starts).
 
 | Variable | Required? | Purpose | Fail-closed behavior when missing/placeholder |
 |---|---|---|---|
-| `QUADTAX_API_KEY` | **Required in production** | Bearer token protecting every data endpoint (`/api/v1/submit`, `/api/v1/ocr`, `/api/v1/packet`, `/api/v1/erasure`). Checked in `src/api/auth.py::require_api_key`. | If unset, the server **refuses to start**. If it becomes unset later, **or is still equal to the literal `.env.example` placeholder value `change-me-to-a-long-random-secret`**, every authenticated request gets **HTTP 503** ("Service unavailable: authentication not configured"), not a 401. This is deliberate fail-closed behavior — a system handling SSN/ITIN PII must never run reachable-but-unauthenticated because someone forgot to change the example value. |
-| `OPENAI_API_KEY` | Required for OCR/LLM-classification features only | Powers document OCR extraction (`src/intake/document_extractor.py`) and treaty income-category classification (`src/agents/l4_treaty.py`). Read directly by the `openai` SDK inside `src/llm_config.py::get_openai_client()`. | Not fail-closed at the API-auth layer — the server starts and most of the deterministic pipeline (L1, L3 non-LLM paths, L6–L9, form assembly) still works. `GET /api/v1/healthz` reports `llm_api_key_configured: false` so you can see the gap without triggering a live LLM call. If unset, the "Scan All Documents" OCR endpoint and LLM-driven treaty classification will fail at call time. |
-| `ANTHROPIC_API_KEY` | Conditionally required | Used when `LLM_PROVIDER=anthropic` (see below) for reasoning agents. | Same class of failure as `OPENAI_API_KEY` — fails at the specific call site, not at startup. |
-| `LLM_PROVIDER` | Optional (default in `.env.example`: `anthropic`) | Selects which provider's key/model the reasoning agents use (`anthropic` or `openai`). | N/A — just picks which of the above two keys is load-bearing. |
-| `ANTHROPIC_MODEL` / `OPENAI_MODEL` | Optional | Model identifiers for the selected provider. | Defaults are set in `.env.example`; not fail-closed. |
-| `OPENAI_BASE_URL` | Optional | Routes OpenAI-SDK calls (OCR + classification) through an alternate OpenAI-API-compatible provider (e.g. OpenRouter) instead of `api.openai.com`. Read in `src/llm_config.py`. | Unset = default OpenAI endpoint. |
+| `QUADTAX_API_KEY` | **Required in production** | Bearer token protecting every data endpoint (`/api/v1/ocr`, `/draft`, `/submit`, `/filings/…`). Checked in `src/api/auth.py::require_api_key`. | If unset, the server **refuses to start**. If it becomes unset later, **or is still equal to the literal `.env.example` placeholder value `change-me-to-a-long-random-secret`**, every authenticated request gets **HTTP 503** ("Service unavailable: authentication not configured"), not a 401. This is deliberate fail-closed behavior — a system handling SSN/ITIN PII must never run reachable-but-unauthenticated because someone forgot to change the example value. |
+| `OPENAI_API_KEY` | Required for OCR/LLM-classification features only | Reads uploaded documents (`src/intake/document_extractor.py`). Computing the return never uses it. Read directly by the `openai` SDK inside `src/llm_config.py::get_openai_client()`. | Not fail-closed at the API-auth layer — the server starts, and `/draft` and `/submit` work. `GET /api/v1/healthz` reports `llm_api_key_configured: false` so you can see the gap without triggering a live LLM call. If unset, `/ocr` fails. |
+| `OPENAI_BASE_URL` | Optional | Routes OpenAI-SDK calls (OCR + classification) through an alternate OpenAI-API-compatible provider (e.g. OpenRouter) instead of `api.openai.com`. Read in `src/llm_config.py`. | Unset = default OpenAI endpoint. With OpenRouter, every request demands hosts with zero data retention. |
 | `OPENAI_PRIMARY_MODEL` / `OPENAI_SECONDARY_MODEL` | Optional | Override the `gpt-4o-2024-08-06` / `gpt-4o-mini` model pair used for structured-output calls (`src/llm_config.py`). Note: when pointing at OpenRouter, ids must be vendor-prefixed (e.g. `openai/gpt-4o`). | Defaults hardcoded in `llm_config.py`. |
 | `QUADTAX_DUAL_EXTRACT` | Optional | Set to `true` to enable a second-model cross-check of numeric OCR fields; a mismatch routes the filing into the human-review gate instead of silently trusting one extraction. See `src/agents/_llm_safety.py`. | Unset = single-extraction path only. |
 | `QUADTAX_CORS_ORIGINS` | Optional (default: `http://localhost:3000,http://127.0.0.1:3000`) | Comma-separated list of allowed CORS origins, read in `src/api/main.py`. **Must be pinned to your real frontend origin(s) in production** — the localhost defaults are dev-only and won't match a deployed frontend. | N/A — CORS just rejects browser requests from unlisted origins; it doesn't fail closed at startup. |
 | `QUADTAX_AUDIT_DIR` | Optional | Directory root for persisted JSONL audit trails. See §4 below. | Unset = audit entries stay in-memory on `state.audit_trail` only, nothing written to disk. |
-| `LOG_LEVEL` | Optional (default `INFO` in `.env.example`) | Not currently read by any code path found in `src/` — treat as reserved/aspirational until wired up, or set it via your process manager's own log-level flag instead. | N/A |
+| `QUADTAX_FILINGS_DIR` | Optional (default `outputs`) | Where generated returns are written, one directory per filing. Put it on an encrypted volume; share it between machines if you run more than one. | N/A |
+| `QUADTAX_RETENTION_HOURS` | Optional (default `24`) | Returns older than this are deleted hourly and can no longer be downloaded. | N/A |
+| `QUADTAX_RATE_LIMIT_STORAGE` | Optional (default `memory://`) | Where rate-limit counters live. In memory, every worker counts separately; use `redis://…` to count together (needs `pip install redis`). | N/A |
 
 **Fail-closed summary:** the only variable this API actively fails closed on
 is `QUADTAX_API_KEY`. A missing or placeholder value takes down every
 authenticated endpoint (a missing key also stops the server from starting) —
 so a bad deploy is immediately visible rather than silently insecure.
-Everything else (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) fails at the point of
+`OPENAI_API_KEY` fails at the point of
 use, and `GET /api/v1/healthz` surfaces the gap proactively via
 `checks.api_key_configured` / `checks.llm_api_key_configured` so you can
 catch a missing key before a user hits it.
@@ -80,15 +79,11 @@ body tells you which.
   submitted value).
 - **The frontend must never hold this key client-side.** Per the README's
   auth note, the Next.js client only talks to same-origin proxy routes
-  (`/api/submit`, `/api/ocr`, `/api/packet`) that hold `QUADTAX_API_KEY`
+  (`/api/ocr`, `/api/draft`, `/api/submit`, `/api/filings/…`) that hold `QUADTAX_API_KEY`
   server-side (as a non-`NEXT_PUBLIC_` env var). Confirm this convention
   is preserved in any new client route before shipping it.
-- **LLM provider keys** (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) are
-  standard vendor credentials — scope them with spend limits on the
-  provider side where available, since a leaked key on a rate-limited but
-  publicly reachable `/submit` endpoint is a cost-abuse vector even though
-  `LLM_ENDPOINT_RATE_LIMIT` (20/minute per IP, see `src/api/rate_limit.py`)
-  bounds it somewhat.
+- **`OPENAI_API_KEY`** is a paid credential: set a spend limit at the provider.
+  `/ocr` is limited to 60 requests a minute per visitor (`src/api/rate_limit.py`).
 - **The audit trail can contain sensitive filing data.** `QUADTAX_AUDIT_DIR`
   (§4) writes JSONL to disk with SSN/ITIN/bank-detail fields redacted but
   other filing details (income amounts, treaty articles, names) present in
@@ -132,12 +127,10 @@ gunicorn src.api.main:app \
   --error-logfile -
 ```
 
-Pick a worker count proportionate to available CPU cores (a common starting
-point is `2 * cores + 1`); this is a single FastAPI service with no shared
-in-process state across the endpoints that matters for correctness (rate
-limiting is per-IP via `slowapi` and does not require cross-worker
-coordination for this app's traffic scale), so scaling workers horizontally
-is safe.
+Run **one worker per CPU core**. Filling PDFs is pure CPU work, so each worker
+process renders one filing at a time (about 0.8 s) and more threads do not help.
+Workers share nothing except `QUADTAX_FILINGS_DIR`; rate-limit counters are per
+worker unless `QUADTAX_RATE_LIMIT_STORAGE` points at Redis.
 
 Run under a process supervisor (systemd unit, Docker `restart: unless-stopped`,
 or your platform's process manager) so a crashed worker is restarted
@@ -177,15 +170,8 @@ distinct from ordinary application logs:
   is created on demand (`Path.mkdir(parents=True, exist_ok=True)`), and a
   write failure is logged as a warning rather than raised (it never breaks
   the request).
-- **Known gap:** `POST /api/v1/submit` never assigns a `filing_id` today, so
-  in the current HTTP API every submission's persisted audit entries land in
-  the shared file `<QUADTAX_AUDIT_DIR>/default/audit.jsonl` — there's no
-  per-filer separation unless a caller drives `TaxEngine`/
-  `ReturnStateObject` directly and sets `filing_id` itself. Keep this in
-  mind before relying on `QUADTAX_AUDIT_DIR` for per-filer audit isolation
-  or GDPR erasure by `filing_id` in a multi-tenant deployment — see the
-  `POST /api/v1/erasure` docstring in `src/api/main.py` for the same
-  caveat from the erasure side.
+- `POST /api/v1/submit` gives every filing its own id, so each filing has its own
+  audit file, and `DELETE /api/v1/filings/{id}` erases it with the forms.
 - **PII redaction:** fields like SSN, ITIN, passport number, and bank/routing
   numbers are replaced with `"[REDACTED]"` in the human-readable preview
   before it's written (`_PII_KEYS` in `audit.py`), though the full values
@@ -207,28 +193,10 @@ distinct from ordinary application logs:
 
 ## 5. Output-file retention
 
-`POST /api/v1/submit` writes per-form PDFs/field-map JSONs and merged mailing
-packets to disk under `output_dir` (default `outputs/`), and none of that is
-automatically cleaned up by the API itself — `POST /api/v1/erasure` deletes a
-specific filer's files on request, but nothing purges stale output on a
-schedule.
-
-A retention script is provided at `scripts/purge_old_outputs.py` — run it
-with `--help` for the current set of options (age threshold, target
-directory, dry-run, etc.). Wire it into a periodic job (cron, systemd timer,
-or your platform's scheduled-task equivalent) appropriate to your retention
-policy, e.g.:
-
-```bash
-cd nra-tax-engine
-python -m scripts.purge_old_outputs --help
-```
-
-Since `outputs/` (and any custom `output_dir`) can contain filer PII in the
-generated PDFs/JSONs, treat retention as a compliance control, not just disk
-hygiene — align the purge interval with whatever data-retention commitment
-you've made to filers, and confirm the script's dry-run output before
-pointing it at a real output directory for the first time.
+Each filing is one directory under `QUADTAX_FILINGS_DIR`. The server deletes
+directories older than `QUADTAX_RETENTION_HOURS` (24 by default) every hour, and
+refuses to serve them once expired even if the hourly sweep has not run yet.
+`DELETE /api/v1/filings/{id}` erases one immediately. No cron job is needed.
 
 ---
 
@@ -244,13 +212,9 @@ production, put it behind:
   Vercel gets TLS automatically; a container platform / PaaS hosting the
   engine typically offers managed TLS on its ingress).
 
-If you do terminate TLS with your own nginx/Caddy in front of this app, also
-forward `X-Forwarded-For`/`X-Forwarded-Proto` and revisit the rate limiter's
-`key_func` (`src/api/rate_limit.py` currently uses `get_remote_address`,
-which reads the direct peer IP — this is correct for a single reverse-proxy
-hop today, but would need to become proxy-aware, e.g. parsing
-`X-Forwarded-For`, if you add another hop such as a CDN in front of the
-proxy).
+If you do terminate TLS with your own nginx/Caddy in front of this app, the
+engine takes the visitor's address from `X-Forwarded-For`, but only on requests that
+carry the API key, i.e. from the Next.js server.
 
 ---
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import threading
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -186,6 +187,12 @@ class SubmitRequest(BaseModel):
     )
 
 
+# Rendering PDFs is pure CPU work. Threads in one process share one core, and
+# letting them compete makes every filing slower, so each worker process renders
+# one filing at a time. Run one worker per core (docs/operations.md).
+_render_slot = threading.Lock()
+
+
 def _templates_dir() -> Path:
     """Vendored IRS PDF templates directory for the current tax year.
 
@@ -260,18 +267,19 @@ def submit(request: Request, payload: SubmitRequest) -> TaxProcessResponse:
     filing_id, filing_dir = filings.create()
     state.filing_id = filing_id
     try:
-        _, state = TaxEngine(force_assembly=payload.force_assembly).run_full_pipeline(
-            i94_ocr_text="",
-            w2_ocr_texts=[],
-            form_1042s_ocr_texts=[],
-            mcq_answers=router.to_mcq_answers(payload.intake),
-            initial_state=state,
-            documents=payload.documents,
-            output_dir=str(filing_dir / "forms"),
-        )
-        package = MailingPackager(tax_year=state.tax_year).assemble(
-            state, forms_dir=filing_dir / "forms", output_dir=filing_dir
-        )
+        with _render_slot:
+            _, state = TaxEngine(force_assembly=payload.force_assembly).run_full_pipeline(
+                i94_ocr_text="",
+                w2_ocr_texts=[],
+                form_1042s_ocr_texts=[],
+                mcq_answers=router.to_mcq_answers(payload.intake),
+                initial_state=state,
+                documents=payload.documents,
+                output_dir=str(filing_dir / "forms"),
+            )
+            package = MailingPackager(tax_year=state.tax_year).assemble(
+                state, forms_dir=filing_dir / "forms", output_dir=filing_dir
+            )
         narrative = NarrativeGenerator().generate_sections(state)
     except HumanReviewRequiredError as exc:
         # Expected and actionable: outside what this engine can safely automate.

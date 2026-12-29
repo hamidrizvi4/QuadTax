@@ -11,7 +11,7 @@ https://openrouter.ai/api/v1, which requires vendor-prefixed model ids like
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, Dict
 
 
 def get_openai_client() -> Any:
@@ -25,6 +25,18 @@ def get_openai_client() -> Any:
     # connection errors, 429 and 5xx with backoff.
     options = {"timeout": 60.0, "max_retries": 3}
     return OpenAI(base_url=base_url, **options) if base_url else OpenAI(**options)
+
+
+def privacy_options() -> Dict[str, Any]:
+    """Request fields that keep tax documents out of provider logs and training.
+
+    OpenRouter forwards a request to one of several hosts. ``zdr`` limits it to
+    hosts that retain nothing; the request fails rather than fall back to others.
+    With OpenAI directly, zero retention is a setting of the account.
+    """
+    if "openrouter.ai" in os.getenv("OPENAI_BASE_URL", ""):
+        return {"extra_body": {"provider": {"zdr": True, "data_collection": "deny"}}}
+    return {}
 
 
 PRIMARY_MODEL = os.getenv("OPENAI_PRIMARY_MODEL", "gpt-4o-2024-08-06")
