@@ -58,17 +58,14 @@
           "meta"
         ],
         "summary": "Healthz",
+        "description": "Liveness/readiness probe. Deliberately NOT rate-limited.\n\nReturns 200 with ``{\"status\": \"ok\", \"checks\": {...}}`` only when every\ncheck passes; otherwise 503 with ``{\"status\": \"degraded\", \"checks\": {...}}``\nso callers/orchestrators can see exactly which precondition failed.",
         "operationId": "healthz_api_v1_healthz_get",
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Healthz Api V1 Healthz Get"
-                }
+                "schema": {}
               }
             }
           }
@@ -167,6 +164,53 @@
           }
         }
       }
+    },
+    "/api/v1/erasure": {
+      "post": {
+        "tags": [
+          "privacy"
+        ],
+        "summary": "Erase Filing",
+        "description": "GDPR Art. 17 right-to-erasure: delete on-disk outputs for one filer.\n\nDeletes every per-form output file under ``output_dir`` whose name\nstarts with ``<name_stem>_`` (the PDFs / field-map JSONs written by\n``FormPopulator``), and \u2014 only if explicitly requested via\n``delete_shared_packets`` \u2014 the merged mailing packets that\n``MailingPackager`` writes into the same directory. Optionally also\ndeletes the persisted audit-trail JSONL for ``filing_id`` when\n``QUADTAX_AUDIT_DIR`` is configured. Idempotent: erasing a filing with\nno matching files is still a 200, not a 404.",
+        "operationId": "erase_filing_api_v1_erasure_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ErasureRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErasureResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -182,6 +226,7 @@
             "anyOf": [
               {
                 "type": "string",
+                "format": "binary",
                 "contentMediaType": "application/octet-stream"
               },
               {
@@ -193,6 +238,7 @@
           "w2_files": {
             "items": {
               "type": "string",
+              "format": "binary",
               "contentMediaType": "application/octet-stream"
             },
             "type": "array",
@@ -202,6 +248,7 @@
           "form_1042s_files": {
             "items": {
               "type": "string",
+              "format": "binary",
               "contentMediaType": "application/octet-stream"
             },
             "type": "array",
@@ -211,6 +258,7 @@
           "form_1099_files": {
             "items": {
               "type": "string",
+              "format": "binary",
               "contentMediaType": "application/octet-stream"
             },
             "type": "array",
@@ -220,6 +268,86 @@
         },
         "type": "object",
         "title": "Body_extract_documents_api_v1_ocr_post"
+      },
+      "ErasureRequest": {
+        "properties": {
+          "name_stem": {
+            "type": "string",
+            "title": "Name Stem",
+            "description": "The filer name-stem used to prefix per-form outputs \u2014 '<first_name>_<last_name>' as computed by FormPopulator._safe_stem() and echoed in generated_form_outputs paths from POST /api/v1/submit (e.g. 'Wei_Chen_1040-NR.pdf' has name_stem 'Wei_Chen'). Must match ^[A-Za-z0-9_-]+$."
+          },
+          "output_dir": {
+            "type": "string",
+            "title": "Output Dir",
+            "description": "The same output_dir originally passed to POST /api/v1/submit for this filing.",
+            "default": "outputs"
+          },
+          "filing_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filing Id",
+            "description": "Optional. Deletes the persisted audit trail at QUADTAX_AUDIT_DIR/<filing_id>/audit.jsonl, if QUADTAX_AUDIT_DIR is configured and that file exists. See the module-level note above: POST /api/v1/submit does not currently set this, so it only has an effect for integrations that set ReturnStateObject.filing_id directly."
+          },
+          "delete_shared_packets": {
+            "type": "boolean",
+            "title": "Delete Shared Packets",
+            "description": "When True, also deletes packet_federal.pdf/packet_NY.pdf/packet_843.pdf (and their JSON/cover-sheet siblings) from output_dir. These are NOT name-stem scoped, so only pass True when output_dir is known to be dedicated to this one filing \u2014 otherwise this can delete another filer's merged packets.",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "name_stem"
+        ],
+        "title": "ErasureRequest",
+        "description": "Inputs to ``POST /api/v1/erasure``."
+      },
+      "ErasureResult": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "Always 'erased' on success \u2014 deleting zero files is not an error."
+          },
+          "deleted_files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Deleted Files"
+          },
+          "deleted_audit_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted Audit Path"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "Non-fatal notes about scope limitations of this erasure request."
+          }
+        },
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "title": "ErasureResult",
+        "description": "Response from ``POST /api/v1/erasure``."
       },
       "Form1042SExtracted": {
         "properties": {
@@ -462,7 +590,7 @@
           "filed_previous_federal_return": {
             "type": "boolean",
             "title": "Filed Previous Federal Return",
-            "description": "Schedule OI Item H \u2014 filed a 1040 in the prior tax year.",
+            "description": "Schedule OI Item I \u2014 filed a 1040 in the prior tax year.",
             "default": false
           },
           "previous_return_year": {
@@ -711,7 +839,7 @@
             "type": "number",
             "minimum": 0.0,
             "title": "Prior Year Treaty Claim Total",
-            "description": "For Schedule OI Item L \u2014 prior-year treaty exempt amount.",
+            "description": "Display-only prior-year treaty exempt amount (Schedule OI's TY2025 Item L column (c) actually asks for a number of months, not a dollar figure \u2014 see TreatyState.prior_year_treaty_claim_total for detail; this value never reaches the AcroForm).",
             "default": 0.0
           }
         },

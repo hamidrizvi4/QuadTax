@@ -8,7 +8,8 @@ what actually exists in this repo today — see `src/api/main.py`,
 source of truth if this doc and the code ever disagree.
 
 For local development setup, see the README's "Getting Started" section.
-This document is the production-facing counterpart.
+This document is the production-facing counterpart. Docker/ECS/Kubernetes
+templates are in [deployment_examples.md](deployment_examples.md).
 
 ---
 
@@ -21,7 +22,7 @@ process supervisor or shell sources it before `uvicorn`/`gunicorn` starts).
 
 | Variable | Required? | Purpose | Fail-closed behavior when missing/placeholder |
 |---|---|---|---|
-| `QUADTAX_API_KEY` | **Required in production** | Bearer token protecting every data endpoint (`/api/v1/submit`, `/api/v1/ocr`, `/api/v1/packet`, `/api/v1/erasure`). Checked in `src/api/auth.py::require_api_key`. | If unset, **or still equal to the literal `.env.example` placeholder value `change-me-to-a-long-random-secret`**, every authenticated request gets **HTTP 503** ("Service unavailable: authentication not configured"), not a 401. This is deliberate fail-closed behavior — a system handling SSN/ITIN PII must never run reachable-but-unauthenticated because someone forgot to change the example value. |
+| `QUADTAX_API_KEY` | **Required in production** | Bearer token protecting every data endpoint (`/api/v1/submit`, `/api/v1/ocr`, `/api/v1/packet`, `/api/v1/erasure`). Checked in `src/api/auth.py::require_api_key`. | If unset, the server **refuses to start**. If it becomes unset later, **or is still equal to the literal `.env.example` placeholder value `change-me-to-a-long-random-secret`**, every authenticated request gets **HTTP 503** ("Service unavailable: authentication not configured"), not a 401. This is deliberate fail-closed behavior — a system handling SSN/ITIN PII must never run reachable-but-unauthenticated because someone forgot to change the example value. |
 | `OPENAI_API_KEY` | Required for OCR/LLM-classification features only | Powers document OCR extraction (`src/intake/document_extractor.py`) and treaty income-category classification (`src/agents/l4_treaty.py`). Read directly by the `openai` SDK inside `src/llm_config.py::get_openai_client()`. | Not fail-closed at the API-auth layer — the server starts and most of the deterministic pipeline (L1, L3 non-LLM paths, L6–L9, form assembly) still works. `GET /api/v1/healthz` reports `llm_api_key_configured: false` so you can see the gap without triggering a live LLM call. If unset, the "Scan All Documents" OCR endpoint and LLM-driven treaty classification will fail at call time. |
 | `ANTHROPIC_API_KEY` | Conditionally required | Used when `LLM_PROVIDER=anthropic` (see below) for reasoning agents. | Same class of failure as `OPENAI_API_KEY` — fails at the specific call site, not at startup. |
 | `LLM_PROVIDER` | Optional (default in `.env.example`: `anthropic`) | Selects which provider's key/model the reasoning agents use (`anthropic` or `openai`). | N/A — just picks which of the above two keys is load-bearing. |
@@ -35,7 +36,7 @@ process supervisor or shell sources it before `uvicorn`/`gunicorn` starts).
 
 **Fail-closed summary:** the only variable this API actively fails closed on
 is `QUADTAX_API_KEY`. A missing or placeholder value takes down every
-authenticated endpoint with a 503, on every request, not just at startup —
+authenticated endpoint (a missing key also stops the server from starting) —
 so a bad deploy is immediately visible rather than silently insecure.
 Everything else (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) fails at the point of
 use, and `GET /api/v1/healthz` surfaces the gap proactively via
@@ -208,7 +209,7 @@ distinct from ordinary application logs:
 
 `POST /api/v1/submit` writes per-form PDFs/field-map JSONs and merged mailing
 packets to disk under `output_dir` (default `outputs/`), and none of that is
-automatically cleaned up by the API itself — `GET /api/v1/erasure` deletes a
+automatically cleaned up by the API itself — `POST /api/v1/erasure` deletes a
 specific filer's files on request, but nothing purges stale output on a
 schedule.
 

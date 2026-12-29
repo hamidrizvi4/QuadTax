@@ -46,6 +46,17 @@ cp .env.example .env
 pytest
 ```
 
+## Required Environment Variables
+
+**CRITICAL: These must be set before starting the engine**
+
+```
+QUADTAX_API_KEY=sk-...        # REQUIRED for engine authentication (see .env.example)
+OPENAI_API_KEY=sk-...          # REQUIRED for OCR/classification (https://platform.openai.com/api-keys)
+```
+
+These are injected at container startup via `startup_helper.sh` (see below).
+
 ## Project Structure
 
 ```
@@ -65,3 +76,73 @@ src/
 - **Anthropic / OpenAI** — Reasoning agents
 - **Pytest** — Deterministic math coverage
 - **Black + Ruff** — Code formatting & linting
+
+## Startup Helper (for production containers)
+
+```bash
+# startup_helper.sh
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Validates required env vars and injects them
+if [[ -z "${QUADTAX_API_KEY:-}" ]]; then
+    echo "ERROR: QUADTAX_API_KEY is not set"
+    exit 1
+fi
+if [[ -z "${OPENAI_API_KEY:-}" ]]; then
+    echo "ERROR: OPENAI_API_KEY is not set"
+    exit 1
+fi
+
+# Start the engine
+exec uvicorn src.api.main:app --host 0.0.0.0 --port 8000
+```
+
+## Security & Compliance Features
+
+### 🔒 Security Hardening
+
+1. **API Key Validation**
+   - Server fails closed if `QUADTAX_API_KEY` is missing
+   - Environment validation at startup prevents unsecured operation
+   - API key verification uses constant-time comparison to prevent timing attacks
+
+2. **Rate Limiting**
+   - `/api/v1/submit` and `/api/v1/ocr` limited to 20 requests/minute per IP
+   - Protection against DoS attacks and cost explosion
+
+3. **Path Traversal Protection**
+   - `/api/v1/packet` endpoint uses `os.path.commonpath` for secure file access
+   - Prevents directory traversal attacks (e.g., `../../../etc/passwd`)
+
+4. **Security Headers**
+   - All responses include:
+     - `X-Content-Type-Options: nosniff`
+     - `X-Frame-Options: DENY`
+     - `Referrer-Policy: no-referrer`
+     - `Permissions-Policy: geolocation=(), microphone=(), camera=()`
+
+### 📋 Compliance Features
+
+1. **Audit Trail**
+   - Complete decision trace stored in `ReturnStateObject.audit_trail`
+   - Includes inputs/outputs hashes, rationale, and timestamps
+   - Enables "Why this number?" UI and IRS-notice response workflow
+
+2. **Human Review Gates**
+   - Automatic detection of edge cases requiring CPA review
+   - Engine refuses assembly until reviewer acknowledges each flag
+   - Explicit audit entry for each review requirement
+
+3. **Data Retention**
+   - Files automatically purged after 30 days (configurable)
+   - Secure deletion of temporary files
+
+4. **GDPR/CCPA Support**
+   - `POST /api/v1/erasure` endpoint for data subject requests
+   - All PII flows through encrypted channels only
+
+## Known Limitations
+
+- PDF templates are vendored for TY2025 only (`assets/templates/2025/`)
+- Landing-page testimonials are illustrative personas from verified test cases

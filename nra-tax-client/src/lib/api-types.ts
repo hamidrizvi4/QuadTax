@@ -31,7 +31,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Healthz */
+        /**
+         * Healthz
+         * @description Liveness/readiness probe. Deliberately NOT rate-limited.
+         *
+         *     Returns 200 with ``{"status": "ok", "checks": {...}}`` only when every
+         *     check passes; otherwise 503 with ``{"status": "degraded", "checks": {...}}``
+         *     so callers/orchestrators can see exactly which precondition failed.
+         */
         get: operations["healthz_api_v1_healthz_get"];
         put?: never;
         post?: never;
@@ -87,6 +94,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/erasure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Erase Filing
+         * @description GDPR Art. 17 right-to-erasure: delete on-disk outputs for one filer.
+         *
+         *     Deletes every per-form output file under ``output_dir`` whose name
+         *     starts with ``<name_stem>_`` (the PDFs / field-map JSONs written by
+         *     ``FormPopulator``), and — only if explicitly requested via
+         *     ``delete_shared_packets`` — the merged mailing packets that
+         *     ``MailingPackager`` writes into the same directory. Optionally also
+         *     deletes the persisted audit-trail JSONL for ``filing_id`` when
+         *     ``QUADTAX_AUDIT_DIR`` is configured. Idempotent: erasing a filing with
+         *     no matching files is still a 200, not a 404.
+         */
+        post: operations["erase_filing_api_v1_erasure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -115,6 +151,54 @@ export interface components {
              * @default []
              */
             form_1099_files: string[];
+        };
+        /**
+         * ErasureRequest
+         * @description Inputs to ``POST /api/v1/erasure``.
+         */
+        ErasureRequest: {
+            /**
+             * Name Stem
+             * @description The filer name-stem used to prefix per-form outputs — '<first_name>_<last_name>' as computed by FormPopulator._safe_stem() and echoed in generated_form_outputs paths from POST /api/v1/submit (e.g. 'Wei_Chen_1040-NR.pdf' has name_stem 'Wei_Chen'). Must match ^[A-Za-z0-9_-]+$.
+             */
+            name_stem: string;
+            /**
+             * Output Dir
+             * @description The same output_dir originally passed to POST /api/v1/submit for this filing.
+             * @default outputs
+             */
+            output_dir: string;
+            /**
+             * Filing Id
+             * @description Optional. Deletes the persisted audit trail at QUADTAX_AUDIT_DIR/<filing_id>/audit.jsonl, if QUADTAX_AUDIT_DIR is configured and that file exists. See the module-level note above: POST /api/v1/submit does not currently set this, so it only has an effect for integrations that set ReturnStateObject.filing_id directly.
+             */
+            filing_id?: string | null;
+            /**
+             * Delete Shared Packets
+             * @description When True, also deletes packet_federal.pdf/packet_NY.pdf/packet_843.pdf (and their JSON/cover-sheet siblings) from output_dir. These are NOT name-stem scoped, so only pass True when output_dir is known to be dedicated to this one filing — otherwise this can delete another filer's merged packets.
+             * @default false
+             */
+            delete_shared_packets: boolean;
+        };
+        /**
+         * ErasureResult
+         * @description Response from ``POST /api/v1/erasure``.
+         */
+        ErasureResult: {
+            /**
+             * Status
+             * @description Always 'erased' on success — deleting zero files is not an error.
+             */
+            status: string;
+            /** Deleted Files */
+            deleted_files?: string[];
+            /** Deleted Audit Path */
+            deleted_audit_path?: string | null;
+            /**
+             * Warnings
+             * @description Non-fatal notes about scope limitations of this erasure request.
+             */
+            warnings?: string[];
         };
         /** Form1042SExtracted */
         Form1042SExtracted: {
@@ -333,7 +417,7 @@ export interface components {
             filed_federal_extension: boolean;
             /**
              * Filed Previous Federal Return
-             * @description Schedule OI Item H — filed a 1040 in the prior tax year.
+             * @description Schedule OI Item I — filed a 1040 in the prior tax year.
              * @default false
              */
             filed_previous_federal_return: boolean;
@@ -555,7 +639,7 @@ export interface components {
             is_qualified_expense: boolean;
             /**
              * Prior Year Treaty Claim Total
-             * @description For Schedule OI Item L — prior-year treaty exempt amount.
+             * @description Display-only prior-year treaty exempt amount (Schedule OI's TY2025 Item L column (c) actually asks for a number of months, not a dollar figure — see TreatyState.prior_year_treaty_claim_total for detail; this value never reaches the AcroForm).
              * @default 0
              */
             prior_year_treaty_claim_total: number;
@@ -948,9 +1032,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": unknown;
                 };
             };
         };
@@ -1006,6 +1088,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    erase_filing_api_v1_erasure_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ErasureRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErasureResult"];
                 };
             };
             /** @description Validation Error */
