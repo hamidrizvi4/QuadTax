@@ -148,7 +148,7 @@ def test_openrouter_requests_demand_zero_data_retention(monkeypatch, site):
 
     monkeypatch.setenv("OPENAI_BASE_URL", f"https://{site}/api/v1")
     provider = provider_options()["extra_body"]["provider"]
-    assert provider == {"only": ["decart"], "zdr": True, "data_collection": "deny"}
+    assert provider == {"only": ["coreweave", "modelrun"], "zdr": True, "data_collection": "deny"}
 
     monkeypatch.setenv("OPENAI_FALLBACK_MODELS", "a/one, b/two")
     assert provider_options()["extra_body"]["models"] == ["a/one", "b/two"]

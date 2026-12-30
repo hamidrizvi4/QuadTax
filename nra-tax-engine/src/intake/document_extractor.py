@@ -399,8 +399,40 @@ def check_w2(w: W2Extracted, tax_year: int) -> List[str]:
     return notes
 
 
+def _printed_under(text: str, label: str, value: str) -> str:
+    """The nearest line below ``label``, in its column, that matches ``value``."""
+    lines = [
+        (int(x), int(y), line)
+        for x, y, line in re.findall(r"^\[(\d+),(\d+)\] (.*)$", text, re.MULTILINE)
+    ]
+    for left, top, line in lines:
+        if re.match(label, line):
+            below = [
+                (y - top, found.group())
+                for x, y, other in lines
+                if 0 < y - top <= 25 and abs(x - left) <= 40 and (found := re.search(value, other))
+            ]
+            return min(below)[1] if below else ""
+    return ""
+
+
+def fill_blank_boxes(f: Form1042SExtracted, text: str) -> None:
+    """Read two boxes from the page when the model left them blank.
+
+    Both change the tax: the code says why nothing was withheld, and income from an unknown
+    state counts as New York's.
+    """
+    if not f.exemption_code.strip():
+        f.exemption_code = _printed_under(text, r"3a\b", r"^\d{2}$")
+    if not f.withholding_agent_state.strip():
+        place = _printed_under(text, r"12[i1lI]\b", r"\b[A-Z]{2},? +\d{5}\b")
+        f.withholding_agent_state = place[:2]
+
+
 def check_1042s(f: Form1042SExtracted, tax_year: int) -> List[str]:
     notes = []
+    if not f.exemption_code and f.chapter_indicator == 3 and f.gross_income > 0 == f.fed_withheld:
+        notes.append("Box 3a (exemption code) could not be read. Please upload a clearer picture.")
     if not 1 <= f.income_code <= 56:
         notes.append("Box 1 (income code) could not be read.")
     if f.gross_income <= 0:
@@ -600,6 +632,8 @@ class DocumentExtractor:
                 if data.travel_events and not data.latest_entry_date:
                     data.latest_entry_date = data.travel_events[0].date
                 data.travel_events = []
+            if report.doc_type == "1042s" and not send_images():
+                fill_blank_boxes(data, doc.text)
             report.messages = self._finish(report.doc_type, data, tax_year)
             if report.doc_type in _AMOUNT_FORMS and not send_images():
                 report.messages += unprinted_amounts(data, doc.text)

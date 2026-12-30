@@ -107,6 +107,33 @@ def test_1042s_checks():
     assert check_1042s(good.model_copy(update={"gross_income": 0}), 2025)
 
 
+PAGE_1042S = """[781,56] 16
+[368,86] 4a Exemption code
+[25,89] 3a Exemption code
+[368,93] 15
+[139,96] 00.00
+[24,98] 04
+[28,347] 12i City or town, state or province, country, ZIP or foreign postal code
+[603,350] JERSEY CITY NJ 07302
+[28,354] NEW YORK NY 10003"""
+
+
+def test_boxes_the_model_left_blank_are_read_from_the_page():
+    form = Form1042SExtracted(income_code=16, gross_income=6000)
+    assert "Box 3a" in check_1042s(form, 2025)[0]
+    module.fill_blank_boxes(form, PAGE_1042S)
+    assert (form.exemption_code, form.withholding_agent_state) == ("04", "NY")
+    assert check_1042s(form, 2025) == []
+
+    # What the model did read stays, and nothing is made up from an empty box.
+    read = Form1042SExtracted(exemption_code="02", withholding_agent_state="CA")
+    module.fill_blank_boxes(read, PAGE_1042S)
+    assert (read.exemption_code, read.withholding_agent_state) == ("02", "CA")
+    blank = Form1042SExtracted()
+    module.fill_blank_boxes(blank, PAGE_1042S.replace("[24,98] 04\n", ""))
+    assert blank.exemption_code == ""
+
+
 def test_masked_ssn_is_dropped_instead_of_printed():
     assert module.nine_digits("XXX-XX-7891") == ""
     assert module.nine_digits("234-56-7891") == "234567891"

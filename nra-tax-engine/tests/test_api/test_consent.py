@@ -23,7 +23,7 @@ def sign(client, name="Priya Sharma", version=None):
 def test_the_text_names_who_receives_what(client):
     text = "\n".join(client.get(CONSENT).json()["paragraphs"])
     for part in (
-        "QuadTax sends OpenRouter and Decart the text of the papers",
+        "QuadTax sends OpenRouter, CoreWeave and ModelRun the text of the papers",
         "except a text that their check for illegal content flags",
         "located outside the United States",
         "You are not required to complete this form",
@@ -52,8 +52,8 @@ def test_a_signature_is_a_name(client, name):
 def test_a_new_recipient_or_wording_asks_again(client, monkeypatch):
     old = client.get(CONSENT).json()["version"]
     sign(client)
-    monkeypatch.setenv("QUADTAX_MODEL_HOSTS", "decart, coreweave")
-    assert "OpenRouter, Decart and CoreWeave" in "".join(client.get(CONSENT).json()["paragraphs"])
+    monkeypatch.setenv("QUADTAX_MODEL_HOSTS", "coreweave, another")
+    assert "OpenRouter, CoreWeave and another" in "".join(client.get(CONSENT).json()["paragraphs"])
     assert client.get("/api/v1/account").json()["consent_signed_at"] is None
     assert client.post("/api/v1/ocr", files={"file": b"x"}).status_code == 403
     assert sign(client, version=old).status_code == 409

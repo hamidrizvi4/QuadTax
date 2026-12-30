@@ -67,7 +67,7 @@ def send_images() -> bool:
 
 # Hosts that OpenRouter lists as American, with their computers in the United States, and
 # as keeping nothing. Others can be named in QUADTAX_MODEL_HOSTS after the same check.
-_HOST_NAMES = {"decart": "Decart", "coreweave": "CoreWeave", "modelrun": "ModelRun"}
+_HOST_NAMES = {"coreweave": "CoreWeave", "modelrun": "ModelRun"}
 
 
 def _uses_openrouter() -> bool:
@@ -75,7 +75,7 @@ def _uses_openrouter() -> bool:
 
 
 def _hosts() -> List[str]:
-    listed = os.getenv("QUADTAX_MODEL_HOSTS", "decart").split(",")
+    listed = os.getenv("QUADTAX_MODEL_HOSTS", "coreweave,modelrun").split(",")
     return [host.strip() for host in listed if host.strip()]
 
 
