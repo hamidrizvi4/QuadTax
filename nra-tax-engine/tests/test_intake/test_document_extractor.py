@@ -118,9 +118,13 @@ PAGE_1042S = """[781,56] 16
 [28,354] NEW YORK NY 10003"""
 
 
-def test_boxes_the_model_left_blank_are_read_from_the_page():
-    form = Form1042SExtracted(income_code=16, gross_income=6000)
-    assert "Box 3a" in check_1042s(form, 2025)[0]
+# The second pair is what a real model once answered.
+@pytest.mark.parametrize("code, state", [("", ""), ("،", "NEW YORK")])
+def test_boxes_the_model_did_not_read_are_read_from_the_page(code, state):
+    form = Form1042SExtracted(
+        income_code=16, gross_income=6000, exemption_code=code, withholding_agent_state=state
+    )
+    assert "Box 3a" in check_1042s(Form1042SExtracted(income_code=16, gross_income=6000), 2025)[0]
     module.fill_blank_boxes(form, PAGE_1042S)
     assert (form.exemption_code, form.withholding_agent_state) == ("04", "NY")
     assert check_1042s(form, 2025) == []

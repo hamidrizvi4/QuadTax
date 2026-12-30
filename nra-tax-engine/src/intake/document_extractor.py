@@ -417,14 +417,14 @@ def _printed_under(text: str, label: str, value: str) -> str:
 
 
 def fill_blank_boxes(f: Form1042SExtracted, text: str) -> None:
-    """Read two boxes from the page when the model left them blank.
+    """Read two boxes from the page when the model gave no usable answer for them.
 
     Both change the tax: the code says why nothing was withheld, and income from an unknown
     state counts as New York's.
     """
-    if not f.exemption_code.strip():
+    if not re.search(r"\d", f.exemption_code):
         f.exemption_code = _printed_under(text, r"3a\b", r"^\d{2}$")
-    if not f.withholding_agent_state.strip():
+    if not _state_code(f.withholding_agent_state):
         place = _printed_under(text, r"12[i1lI]\b", r"\b[A-Z]{2},? +\d{5}\b")
         f.withholding_agent_state = place[:2]
 
