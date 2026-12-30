@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List
 
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import NameObject, NumberObject
+from pypdf.generic import NameObject, NumberObject, RectangleObject
 
 from src.assembly.form_list import forms_to_file
 from src.assembly.forms import FORM_REGISTRY
@@ -66,6 +66,9 @@ _IRS_TEMPLATE_STEMS = {
 # IRS files bundle the instructions behind the form. Only the pages listed here are
 # the form itself; the rest would just be printed and mailed for nothing.
 _FORM_PAGES = {"f8843": 2, "f8833": 1}
+
+# IT-203 places these boxes so high that the phone number touches its label.
+_LOWER_BY = {"day phone area code": 1.5, "daytimephoneno": 1.5}
 
 
 def _template_stem(form_name: str) -> str:
@@ -284,6 +287,14 @@ class FormPopulator:
             )
         for page in writer.pages:
             if "/Annots" in page:
+                for annot in page["/Annots"]:
+                    widget = annot.get_object()
+                    points = _LOWER_BY.get(widget.get("/T"))
+                    if points:
+                        left, bottom, right, top = (float(n) for n in widget["/Rect"])
+                        widget[NameObject("/Rect")] = RectangleObject(
+                            (left, bottom - points, right, top - points)
+                        )
                 writer.update_page_form_field_values(page, str_data)
 
         # Lock every field: add the ReadOnly bit (bit 1) and keep the others —

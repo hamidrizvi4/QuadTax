@@ -19,7 +19,7 @@ def _usd(amount: float) -> str:
 
 def _result(amount: float, who: str) -> str:
     if amount < 0:
-        return f"{who} owes you {_usd(-amount)}."
+        return f"{who[0].upper()}{who[1:]} owes you {_usd(-amount)}."
     if amount > 0:
         return f"You owe {who} {_usd(amount)}."
     return f"Nothing to pay to {who} and nothing to get back."
@@ -110,9 +110,15 @@ class NarrativeGenerator:
         total = state.fica.incorrect_ss_withheld + state.fica.incorrect_medicare_withheld
         if not state.fica.requires_form_843 or total <= 0:
             return []
+        exempt = "but students and scholars on your visa are exempt."
+        if len(state.income.fica_employers) > 1:
+            return [
+                f"Your employers took {_usd(total)} for Social Security and Medicare, {exempt}",
+                "Ask each of them first. For those that do not refund it, mail their Form 843 "
+                "by itself.",
+            ]
         return [
-            f"Your employer took {_usd(total)} for Social Security and Medicare, but students "
-            "and scholars on your visa are exempt.",
+            f"Your employer took {_usd(total)} for Social Security and Medicare, {exempt}",
             "Ask the employer first. If they do not refund it, mail Form 843 by itself.",
         ]
 

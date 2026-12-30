@@ -167,4 +167,4 @@ DOCUMENTS["germany_grant"], ANSWERS["germany_grant"] = _like("germany_researcher
 
 # The engine does not know Germany's teacher/researcher article and stops; the
 # test overrides that to check the forms.
-FORCED = {"germany_researcher", "germany_grant"}
+FORCED = {"germany_researcher"}

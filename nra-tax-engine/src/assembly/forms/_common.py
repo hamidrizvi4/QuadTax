@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Optional, Tuple
 
 from src.database.countries import country_name
@@ -56,6 +57,12 @@ def foreign_address(ident) -> dict:
         "province": ident.foreign_state_province,
         "postal_code": ident.foreign_postal_code,
     }
+
+
+def apartment(line2: str) -> str:
+    """What goes in a box already labelled "Apt. no.": "5B" from "Apt 5B" or "#5B"."""
+    number = re.sub(r"^\s*(?:apartment\b|apt\b|#)[.\s]*(?:no\b\.?|#)?\s*", "", line2 or "", flags=re.I)
+    return number or line2
 
 
 def yes_no(answer: Optional[bool]) -> Tuple[bool, bool]:

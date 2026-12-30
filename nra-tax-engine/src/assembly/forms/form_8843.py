@@ -153,7 +153,7 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
     # Line 7 (Part II) / Line 11 (Part III) — visa type held during each of
     # the 6 calendar years immediately before the current tax year (always a
     # rolling window, e.g. 2019-2024 for TY2025 — never hardcode literal
-    # years here).
+    # years here). The boxes hold one letter: F, J, M or Q.
     first_exempt_year = (
         state.tax_year - residency.years_in_exempt_status + 1
         if residency.years_in_exempt_status > 0
@@ -162,7 +162,7 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
     grid_years = list(range(state.tax_year - 6, state.tax_year))
     grid_relevant = is_part_ii or is_part_iii
     visa_by_year = {
-        year: (visa if grid_relevant and year >= first_exempt_year else "")
+        year: (visa[:1] if grid_relevant and year >= first_exempt_year else "")
         for year in grid_years
     }
 

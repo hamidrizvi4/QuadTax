@@ -295,6 +295,7 @@ class MailingPackager:
         fica_forms = ["843", "8316"] if "8316" in state.forms_required else ["843"]
         employers = [e.name or "your employer" for e in claims(state)]
         several = len(employers) > 1
+        unknown = [e.name or "your employer" for e in claims(state) if not e.address.strip()]
         packet = PacketManifest(
             name="fica_843",
             forms_in_order=fica_forms,
@@ -319,6 +320,12 @@ class MailingPackager:
                 "**Form 8316 is included in this packet, pre-filled** — sign and date it. It "
                 "is your own certification that your employer has not refunded the tax, not "
                 "a statement from them.",
+                *(
+                    [f"Write the address of {' and '.join(unknown)} in item 9 of Form 8316. "
+                     "It is in box c of your W-2; we could not read it."]
+                    if unknown and "8316" in fica_forms
+                    else []
+                ),
                 "Attach a copy of each W-2 showing the FICA withholding.",
                 "Attach copies of your visa, I-94 and I-20 or DS-2019 (and your EAD if you "
                 "worked on OPT).",

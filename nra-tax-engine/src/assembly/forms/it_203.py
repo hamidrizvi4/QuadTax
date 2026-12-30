@@ -40,7 +40,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from src.assembly.forms._common import foreign_address, full_name, mailing_address, yes_no
+from src.assembly.forms._common import (
+    apartment,
+    foreign_address,
+    full_name,
+    mailing_address,
+    yes_no,
+)
 from src.assembly.forms._common import join_nonempty
 from src.assembly.forms._common import money as _fmt_money
 
@@ -130,13 +136,13 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
 
     field_map = {
         # Header — identity
-        "your_first_name": ident.first_name,
+        "your_first_name": f"{ident.first_name} {ident.middle_initial}".strip(),
         "your_last_name": ident.last_name,
         "your_dob": _fmt_mmddyyyy(ident.date_of_birth),
         "your_ssn": ident.primary_tin,
         # The form has no province box: IT-203-I wants it next to the city.
         "mailing_address": mail["line1"],
-        "apartment_number_1": mail["line2"],
+        "apartment_number_1": apartment(mail["line2"]),
         "city_1": join_nonempty(mail["city"], mail["province"]),
         "state_1": mail["state"],
         "zip_1": mail["zip"] or mail["postal_code"],
@@ -144,7 +150,7 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         "county_of_residence": "NR" if is_nonresident else "",
         "school_district_name": "NR" if is_nonresident else "",
         "permanent_home_address": home["line1"],
-        "apartment_number_2": home["line2"],
+        "apartment_number_2": apartment(home["line2"]),
         "city_2": join_nonempty(home["city"], home["province"]),
         "state_2": home["state"],
         "zip_2": home["zip"] or home["postal_code"],
@@ -180,7 +186,7 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         # Income (federal column / NY column) — see module docstring.
         "line_1_federal": _fmt_money(wages),
         "line_1_ny": _fmt_money(ny.ny_source_wages),
-        "line_16_identify": "Scholarship/fellowship (1042-S)" if scholarship else "",
+        "line_16_identify": "Scholarship 1042-S" if scholarship else "",
         "line_16_federal": _fmt_money(scholarship),
         "line_16_ny": _fmt_money(ny.ny_source_1042s_gross),
         "line_17_federal": _fmt_money(ny.ny_agi),
@@ -203,7 +209,8 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         "line_40_dollars": _fmt_money(ny.ny_base_tax),
         "line_42_dollars": _fmt_money(ny.ny_base_tax),
         "line_44_dollars": _fmt_money(ny.ny_base_tax),
-        "line_45_percent": f"{float(ny.ny_income_percentage):.4f}",
+        # The small box in front of line 45 stays empty: IT-203-I asks for the
+        # decimal on line 45 itself and says not to convert it to a percentage.
         "line_45_dollars": f"{float(ny.ny_income_percentage):.4f}",
         "line_45_nys_dollars": _fmt_money(ny.ny_source_income),
         "line_45_federal_dollars": _fmt_money(ny.ny_agi),

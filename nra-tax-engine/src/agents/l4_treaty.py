@@ -14,10 +14,10 @@ The agent has two responsibilities:
 The agent does NOT decide which articles apply, which year caps bite, or
 what amounts are exempt — those are deterministic.
 
-The LLM is only a fallback. Which treaty category applies follows directly from
-facts the engine already holds — scholarship vs. compensation dollars from L3 and
-the filer's visa category — so when no free-text description is supplied (the
-normal document-driven flow) no LLM call is made at all. Both kinds of income are
+The API never uses the LLM here: it takes no free-text description, and it gives the
+agent no client. Which treaty category applies follows directly from facts the engine
+already holds — scholarship vs. compensation dollars from L3 and the filer's visa
+category. Only a caller in Python can pass both. Both kinds of income are
 always evaluated: a Chinese PhD student with a fellowship AND campus wages gets
 Article 20(b) on the first and 20(c) on the second.
 """
@@ -33,7 +33,7 @@ from src.agents._llm_safety import safe_parse
 from src.functions.code_mapper import FJMQ_VISAS
 from src.functions.treaty_evaluator import TreatyEvaluator
 from src.functions.treaty_schema import AppliedTreatyBenefit, TreatyCategory
-from src.llm_config import PRIMARY_MODEL, SECONDARY_MODEL, get_openai_client
+from src.llm_config import PRIMARY_MODEL, SECONDARY_MODEL
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
@@ -102,7 +102,7 @@ class TreatyAgent:
 
         def _call() -> LLMTreatyCategory:
             result = safe_parse(
-                primary_client=self.llm_client or get_openai_client(),
+                primary_client=self.llm_client,
                 primary_model=PRIMARY_MODEL,
                 messages=[
                     {"role": "system", "content": system_prompt},
@@ -235,6 +235,7 @@ class TreatyAgent:
         doc = evaluator.country(iso2)
         if (
             category == "teaching_research"
+            and gross_by_category.get(category)
             and doc is not None
             and not any(a.category == "teaching_research" for a in doc.articles)
         ):

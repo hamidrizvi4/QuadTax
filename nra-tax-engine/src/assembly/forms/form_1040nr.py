@@ -24,7 +24,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from src.assembly.forms._common import mailing_address
+from src.assembly.forms._common import apartment, mailing_address
 from src.assembly.forms._common import money as _fmt_money
 from src.functions.tax_math import round_dollar
 
@@ -88,7 +88,7 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         "last_name": ident.last_name,
         "identifying_number": ident.primary_tin,
         "us_address_line1": address["line1"],
-        "us_address_line2": address["line2"],
+        "us_address_line2": apartment(address["line2"]),
         "us_city": address["city"],
         "us_state": address["state"],
         "us_zip": address["zip"],

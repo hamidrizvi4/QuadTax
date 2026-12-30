@@ -627,7 +627,7 @@ class TestFormPopulator8843VendoredTemplate:
         P = "topmostSubform[0].Page1[0]."
         assert values[f"{P}f1_10[0]"] == "J-1"
         # first exempt year 2024 -> only yr_minus_1 slot (f1_25) fills.
-        assert values[f"{P}f1_25[0]"] == "J-1"
+        assert values[f"{P}f1_25[0]"] == "J"
         assert values[f"{P}f1_20[0]"] == ""
         # Line 8 "No" (years_in_exempt_status=2, not >2).
         assert values[f"{P}c1_1[0]"] == "/Off"
@@ -1100,7 +1100,7 @@ class TestFormPopulator843VendoredTemplate:
         assert values[f"{P}f1_2[0]"] == "Priya R Sharma"
         assert values[f"{P}f1_3[0]"] == "912345678"
         assert values[f"{P}f1_6[0]"] == "123 Beacon St"
-        assert values[f"{P}f1_7[0]"] == "Apt 4B"
+        assert values[f"{P}f1_7[0]"] == "4B"
         # City/State/ZIP are three SEPARATE boxes, not one combined string.
         assert values[f"{P}f1_8[0]"] == "Boston"
         assert values[f"{P}f1_9[0]"] == "MA"

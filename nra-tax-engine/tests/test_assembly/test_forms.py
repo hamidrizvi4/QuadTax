@@ -282,7 +282,7 @@ class TestForm8843:
         which is the most recent slot (yr_minus_1) in the 2019-2024 window."""
         state = _build_china_art20c_state()
         m = compute("8843", state)
-        assert m["part_III_line_11_visa_yr_minus_1"] == "F-1"  # 2024
+        assert m["part_III_line_11_visa_yr_minus_1"] == "F"  # 2024
         assert m["part_III_line_11_visa_yr_minus_2"] == ""  # 2023, pre-arrival
         assert m["part_III_line_11_visa_yr_minus_6"] == ""  # 2019, pre-arrival
         # Part II's parallel grid must stay blank -- this filer is Part III.
@@ -313,7 +313,7 @@ class TestForm8843:
         assert m["_part_II_role"] == "teacher"
         assert m["_part_III_relevant"] is False
         assert m["part_I_line_1b_current_status"] == "J-1"
-        assert m["part_II_line_7_visa_yr_minus_1"] == "J-1"  # tax_year - 1
+        assert m["part_II_line_7_visa_yr_minus_1"] == "J"  # tax_year - 1
         assert m["part_II_line_7_visa_yr_minus_6"] == ""  # pre-arrival
         # Part III's parallel grid/lines must stay blank for a Part II filer.
         assert m["part_III_line_11_visa_yr_minus_1"] == ""

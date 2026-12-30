@@ -75,12 +75,24 @@ class Return:
         return only
 
 
+class _Returns(dict):
+    """Files a return the first time a test asks for it."""
+
+    def __init__(self, root):
+        super().__init__()
+        self.root = root
+
+    def __missing__(self, filer):
+        self[filer] = Return(filer, self.root)
+        return self[filer]
+
+
 @pytest.fixture(scope="module")
 def returns(tmp_path_factory):
     root = tmp_path_factory.mktemp("filings")
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("QUADTAX_FILINGS_DIR", str(root))
-        yield {filer: Return(filer, root) for filer in DOCUMENTS}
+        yield _Returns(root)
 
 
 FORMS = {
@@ -336,6 +348,22 @@ def test_each_employer_gets_its_own_fica_claim(returns):
     amounts = [copy["line_1_amount_to_refund"] for copy in returns["hard_names"].copies("843")]
     assert amounts == ["944", "612"]
     assert returns["hard_names"].body["fica_refund_amount"] == pytest.approx(1556.48)
+
+
+def test_the_explanation_fits_the_filer(returns):
+    several, one = (returns[f].body["narrative_sections"] for f in ("hard_names", "india_fica"))
+    assert several["Federal tax"].splitlines()[-1] == "The IRS owes you $1,170."
+    assert several["Social Security and Medicare"].startswith("Your employers took $1,556")
+    assert one["Social Security and Medicare"].startswith("Your employer took $1,377")
+    assert "New York" not in returns["germany_grant"].body["narrative_sections"]
+
+
+def test_an_employer_without_an_address_is_pointed_out(returns):
+    def advice(filer):
+        return " ".join(returns[filer].packets["fica_843"]["checklist"])
+
+    assert "Write the address of NEW YORK UNIVERSITY in item 9" in advice("india_fica")
+    assert "Write the address" not in advice("two_states")
 
 
 def test_what_does_not_fit_or_agree_is_said(returns):

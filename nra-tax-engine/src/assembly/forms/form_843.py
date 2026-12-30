@@ -97,7 +97,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Callable, List
 
-from src.assembly.forms._common import mailing_address
+from src.assembly.forms._common import apartment, mailing_address
 from src.orchestrator.state import FicaEmployer
 
 if TYPE_CHECKING:
@@ -189,7 +189,7 @@ def _claim(state: "ReturnStateObject", employer: FicaEmployer) -> dict:
         "name": full_name,
         "ssn_itin": ident.primary_tin,
         "address_line1": address["line1"],
-        "address_apt_suite": address["line2"],
+        "address_apt_suite": apartment(address["line2"]),
         "address_city": address["city"],
         "address_state": address["state"],
         "address_zip": address["zip"],
