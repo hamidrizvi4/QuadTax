@@ -40,6 +40,7 @@ CMD ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
 ### Build Command
 ```bash
 docker build -t quadtax:latest .
+docker run --shm-size=256m -v quadtax-data:/app/outputs --env-file .env quadtax:latest
 ```
 
 ## 2. Secrets Management
@@ -48,6 +49,7 @@ docker build -t quadtax:latest .
 ```bash
 # Retrieve secrets from Vault
 export QUADTAX_API_KEY=$(vault kv get -field=api_key secret/quadtax/prod)
+export QUADTAX_STORAGE_KEY=$(vault kv get -field=storage_key secret/quadtax/prod)
 export OPENAI_API_KEY=$(vault kv get -field=api_key secret/openai/prod)
 
 # Start with injected secrets
@@ -70,6 +72,7 @@ metadata:
 type: Opaque
 data:
   QUADTAX_API_KEY: base64-encoded-key
+  QUADTAX_STORAGE_KEY: base64-encoded-key
   OPENAI_API_KEY: base64-encoded-key
 ```
 
@@ -252,8 +255,9 @@ MaxRetentionMonth=3
 
 ## 7. Backup & Disaster Recovery
 
-Nothing needs a backup. The code is in git, the settings are in your secret store, and
-returns live for 24 hours. Do not back up `QUADTAX_FILINGS_DIR` or `QUADTAX_AUDIT_DIR`:
+Back up two things: `QUADTAX_ACCOUNTS_DB` once a day (signed consents must be kept), and
+`QUADTAX_STORAGE_KEY` once, somewhere else. The code is in git, and returns live for 24
+hours. Do not back up `QUADTAX_FILINGS_DIR` or `QUADTAX_AUDIT_DIR`:
 copies would outlive the filer's request to delete them.
 
 ## 8. Security Hardening Checklist
@@ -272,6 +276,8 @@ copies would outlive the filer's request to delete them.
 - [ ] Security headers enforced (X-Frame-Options, etc.)
 
 ### Data Protection
-- [ ] `QUADTAX_FILINGS_DIR` on an encrypted volume (finished returns stay there for 24 hours)
+- [ ] `QUADTAX_STORAGE_KEY` set and a copy kept safe; `QUADTAX_SITE_URL` is the real address
+- [ ] `QUADTAX_ACCOUNTS_DB` on a disk that survives a deploy and is backed up
+- [ ] `python -m src.cli test-alert` arrived; an outside monitor calls `/api/health`
 - [ ] TLS 1.3 enforced for all external connections
 - [ ] Secrets injected at runtime, never in image layers

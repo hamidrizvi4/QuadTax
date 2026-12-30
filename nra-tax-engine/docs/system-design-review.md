@@ -8,7 +8,9 @@ handles tax data, and what is still open. Reviewed for tax year 2025.
 ```
 browser ──> Next.js server ──> engine (FastAPI)
               holds API key       │
-                                  ├─ POST /ocr      one file  → structured data   (OCR here, LLM sorts the text)
+                                  ├─ POST /account  passkey → session              (sign-in)
+                                  ├─ POST /consent  typed name → signed consent    (before any paper is read)
+                                  ├─ POST /ocr      one file  → structured data   (OCR here, LLM sorts masked text)
                                   ├─ POST /draft    all files → prefilled answers  (no LLM)
                                   ├─ POST /submit   answers   → tax + PDFs         (no LLM)
                                   ├─ GET  /filings/{id}/packets/{packet}
@@ -24,27 +26,32 @@ A file is opened by a small program of its own, without the engine's keys and wi
 limits on memory and time ([open_upload.py](../src/intake/open_upload.py)). A PDF built
 to crash its reader ends that program, not the server.
 
+The text of a paper leaves the server only after the filer has signed a consent that names
+the recipients ([consent.py](../src/api/consent.py)), and with made-up taxpayer, passport and
+account numbers ([masking.py](../src/intake/masking.py)). The real ones are put back here. A
+number in the answer that is not printed on the paper is dropped and asked for.
+
 ## Compared with common practice
 
 | Area | Common practice | Here | Verdict |
 |---|---|---|---|
 | Calculations | Deterministic, versioned rules, tested against known returns | Rates and tables in versioned JSON per tax year; eight complete filings with hand-computed lines run in CI | Meets |
 | Unknown cases | Stop and ask instead of guessing | Unmodelled treaties, dual-status years and missing travel dates stop the filing with a reason | Meets |
-| Tenant isolation | One user's data can never reach another | Each filing has its own directory under a random 128-bit id; callers never send a path | Meets (was broken: all filers shared one folder) |
-| Authentication | Secrets stay on servers | Engine refuses to start without a key; only the Next.js server holds it. Requests without it are refused before their body is read | Meets |
-| User accounts | Sign-in with a second factor | None. Whoever has the filing id can download for 24 hours | **Open** |
+| Tenant isolation | One user's data can never reach another | Each filing is in its filer's folder; the session decides which one. A file moved to another folder does not decrypt | Meets |
+| Service authentication | Secrets stay on servers | Engine refuses to start without a key; only the Next.js server holds it. Requests without it are refused before their body is read | Meets |
+| User accounts | Sign-in with a second factor | Passkeys with a required fingerprint, face or PIN; no password, no email. Sessions end after 30 idle minutes, are stored as hashes and live in a cookie that scripts cannot read | Meets. No recovery: a lost passkey means starting again |
 | Data minimisation | Keep personal data as short as possible | Uploads are never written to disk; results are erased after 24 hours or on request | Meets |
-| Logs | No personal data | Errors are logged by kind and place in the code, without their message; filing ids are cut to 6 letters; the optional decision log hides identity and bank details | Meets |
+| Logs | No personal data | Errors are logged by kind and place in the code, without their message; filing ids are cut to 6 letters; the optional decision log hides identity and bank details and is encrypted | Meets |
 | Hostile files | Untrusted input is opened in isolation | Separate program: 1.5 GB of memory, 10 s of processor time, no file writes, no keys; PDF, JPEG, PNG and WebP only | Meets. A container without network access would be stricter |
 | Input checks | Reject what cannot be true | Dates, amounts, lengths and letters are checked on every answer and on everything the model returns; errors do not repeat the input | Meets |
 | Browser | Pages load only their own code | Content-Security-Policy, no framing, no third-party scripts. Inline scripts stay allowed, because Next.js needs them on prebuilt pages | Meets, not the strictest form |
 | Encryption in transit | TLS everywhere | Left to the hosting platform | Check at deploy |
-| Encryption at rest | Encrypted disks or files | Files are private to the process user, not encrypted by the engine | **Open**: use an encrypted volume |
-| Third parties | Only what is needed, no retention | Pages are read on our server; only their text goes to a model provider, with zero retention demanded on OpenRouter | Needs a contract and a privacy notice |
+| Encryption at rest | Encrypted disks or files | Returns, decision logs and consents: AES-256-GCM, key outside the disk. Readable forms exist only in memory while they are made | Meets. Does not help against someone who controls the running server |
+| Third parties | Only what is needed, no retention | Pages are read on our server; only their text goes out, after a signed consent, without identity numbers, to named hosts that keep nothing | A lawyer must approve the consent text; a contract and a privacy notice are missing |
 | Overload | Bounded work, back-pressure | Uploads capped at 15 MB; 60 a minute per visitor and 600 for everyone; 30 at once per process, then "try again" with a time; one PDF render at a time per process | Meets |
 | Resilience | Timeouts and retries on every remote call | At most 60 s at the model for one paper, retries and pauses included; the website then offers "Try again" | Meets |
 | API contract | Generated types, checked in CI | `openapi.json` and TypeScript types are generated; CI fails on drift | Meets |
-| Observability | Metrics, traces, alerts | Health check, correlation id on errors, optional audit trail | **Open**: no metrics or alerts |
+| Observability | Metrics, traces, alerts | Errors of engine and website go to a chat channel; `/api/health` for an outside monitor; correlation id on errors | Meets for one server. No metrics |
 | Delivery | Locked dependencies, audits, containers | npm and Python packages are locked with checksums; audited by hand; no container image | **Open** |
 
 ## Capacity, measured
@@ -65,22 +72,20 @@ not by the PDFs. Run one worker per core.
 
 ## What to do next, in order
 
-1. **Accounts with a second factor.** A tax return should not depend on a secret link.
-2. **Written security plan.** The IRS says federal law requires tax professionals
-   to have one ([IRS](https://www.irs.gov/newsroom/irs-security-summit-remind-tax-pros-they-need-a-written-information-security-plan-to-protect-client-data)).
-3. **Legal check on the model provider.** Sending tax return information to a
-   recipient outside the United States needs the filer's consent first
-   ([26 CFR 301.7216-2](https://www.law.cornell.edu/cfr/text/26/301.7216-2)).
-   Pick a provider that contractually stays in the US, and ask a tax lawyer
-   whether consent is needed anyway.
-4. **Encrypted storage** for `QUADTAX_FILINGS_DIR`, shared between machines if
-   there is more than one (or object storage with an expiry rule).
-5. **Metrics and alerts**: failed extractions, 5xx rate, share of filings stopped
-   for review. The last one shows which missing rule costs the most filers.
-6. **Alerts for vulnerable packages.** Turn on Dependabot alerts in the GitHub settings.
+1. **A tax lawyer** approves the consent text and the use of an AI service (26 CFR
+   [301.7216-2](https://www.law.cornell.edu/cfr/text/26/301.7216-2) and
+   [-3](https://www.law.cornell.edu/cfr/text/26/301.7216-3)), and whether the providers must
+   be told about these rules in writing.
+2. **CPA review** of the rule files before the first paid filing.
+3. **Adopt the written security plan**: name the person responsible and fill in the blanks
+   ([why it is required](https://www.irs.gov/newsroom/irs-security-summit-remind-tax-pros-they-need-a-written-information-security-plan-to-protect-client-data)).
+4. **Privacy notice and terms** on the website. Neither exists yet.
+5. **Alerts for vulnerable packages.** Turn on Dependabot alerts in the GitHub settings.
    Known today: CVE-2026-137940 in Pillow 13.0.0, without a fix yet. It is in
    `ImageMath`, which the engine does not use.
-7. **CPA review** of the rule files before the first paid filing.
+6. **Metrics**: share of failed readings and of filings stopped for review. The last one
+   shows which missing rule costs the most filers.
+7. **A shared database** for accounts before a second machine is added.
 
 ## Known limits of the tax rules
 

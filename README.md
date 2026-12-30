@@ -26,6 +26,10 @@ W-2 and 1042-S amount are read from the papers and shown for checking.
 **The rule everything follows:** a language model only reads documents. The tax is
 plain Python that gives the same answer every time and can be checked by hand.
 
+**Security in short:** filers sign in with a passkey. Papers are never saved. Their text goes
+to an AI service only after the filer signs a consent, and without tax or passport numbers.
+Finished forms are encrypted and deleted after 24 hours.
+
 ## Run it
 
 ```bash
@@ -33,7 +37,8 @@ plain Python that gives the same answer every time and can be checked by hand.
 cd nra-tax-engine
 python3.11 -m venv .venv && source .venv/bin/activate
 pip install --require-hashes -r requirements.lock
-cp .env.example .env         # set QUADTAX_API_KEY and an OpenRouter key
+cp .env.example .env
+python -m src.cli new-key    # paste it as QUADTAX_STORAGE_KEY; set QUADTAX_API_KEY and an OpenRouter key
 set -a; source .env; set +a
 uvicorn src.api.main:app --port 8000
 
@@ -41,7 +46,7 @@ uvicorn src.api.main:app --port 8000
 cd nra-tax-client
 npm install
 cp .env.example .env.local   # same QUADTAX_API_KEY
-npm run dev
+npm run dev                  # open http://localhost:3000, not 127.0.0.1: passkeys belong to a name
 ```
 
 Tests: `pytest` in the engine; `npx tsc --noEmit`, `npm run lint` and `npm run build`

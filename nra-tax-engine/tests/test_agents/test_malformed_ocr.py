@@ -552,9 +552,9 @@ class TestL3StructuredOutputFailure:
         assert "L3" not in state.completed_layers
         assert state.income.total_w2_wages == 0.0
 
-    def test_unknown_income_code_from_garbled_1042s_raises_and_is_not_swallowed(self):
+    def test_unknown_income_code_from_garbled_1042s_stops_for_review(self):
         """Box 1 income code misread by OCR into a value IRS never issues
-        (e.g. '99' from a smeared '19') must raise, not silently get
+        (e.g. '99' from a smeared '19') must stop the return, not silently get
         routed as if it were a known ECI/FDAP/EXCLUDED code."""
         client = _client_returning(
             Form1042SData(
@@ -568,15 +568,15 @@ class TestL3StructuredOutputFailure:
         agent = IncomeAgent(llm_client=client)
         state = ReturnStateObject()
 
-        with pytest.raises(ValueError, match="Unknown or unsupported"):
-            agent.process_income(
-                w2_ocr_texts=[],
-                form_1042s_ocr_texts=["garbled 1042-s with smeared income code"],
-                requires_services=False,
-                is_qualified_expense=False,
-                current_state=state,
-            )
-        assert "L3" not in state.completed_layers
+        agent.process_income(
+            w2_ocr_texts=[],
+            form_1042s_ocr_texts=["garbled 1042-s with smeared income code"],
+            requires_services=False,
+            is_qualified_expense=False,
+            current_state=state,
+        )
+        assert "income code (box 1)" in state.requires_human_review[0]
+        assert state.income.fdap_taxable_total == 4000.0  # the 30% it says
 
     def test_dual_extract_mismatch_on_garbled_w2_raises_confidence_error(self):
         primary = _client_returning(

@@ -261,3 +261,14 @@ def test_a_mistyped_routing_number_is_refused():
     body = payload()
     body["intake"]["banking"] = {"routing_number": "021000022", "account_number": "1"}
     assert submit(body).status_code == 422
+
+
+@pytest.mark.parametrize("code", [0, 99])
+def test_an_income_code_we_do_not_know_stops_the_return(code):
+    """It used to end in an internal error."""
+    body = payload("china_phd")
+    body["documents"]["form_1042s"][0]["income_code"] = code
+    response = submit(body)
+    assert response.status_code == 422
+    assert "income code (box 1)" in " ".join(response.json()["detail"]["reasons"])
+    assert submit({**body, "force_assembly": True}).status_code == 200

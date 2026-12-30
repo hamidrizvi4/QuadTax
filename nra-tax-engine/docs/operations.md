@@ -2,7 +2,7 @@
 
 This document covers running `nra-tax-engine` in production: required
 configuration, secret handling, process supervision, logging/audit
-persistence, output retention, TLS, and deploy mechanics. It describes only
+persistence, alerts, output retention, TLS, and deploy mechanics. It describes only
 what actually exists in this repo today — see `src/api/main.py`,
 `src/api/auth.py`, `src/orchestrator/audit.py`, and `.env.example` as the
 source of truth if this doc and the code ever disagree.
@@ -23,6 +23,12 @@ process supervisor or shell sources it before `uvicorn`/`gunicorn` starts).
 | Variable | Required? | Purpose | Fail-closed behavior when missing/placeholder |
 |---|---|---|---|
 | `QUADTAX_API_KEY` | **Required in production** | Bearer token protecting every data endpoint (`/api/v1/ocr`, `/draft`, `/submit`, `/filings/…`). Checked in `src/api/auth.py::require_api_key`. | If unset, the server **refuses to start**. If it becomes unset later, **or is still equal to the literal `.env.example` placeholder value `change-me-to-a-long-random-secret`**, every authenticated request gets **HTTP 503** ("Service unavailable: authentication not configured"), not a 401. This is deliberate fail-closed behavior — a system handling SSN/ITIN PII must never run reachable-but-unauthenticated because someone forgot to change the example value. |
+| `QUADTAX_STORAGE_KEY` | **Required** | Encrypts everything the engine keeps on disk (`src/vault.py`, AES-256-GCM). Make one with `python -m src.cli new-key`. See §2 for changing it. | The server **refuses to start** without 32 random bytes. |
+| `QUADTAX_SITE_URL` | **Required in production** (default `http://localhost:3000`) | The address filers see, for example `https://example.com`, without a path. Passkeys belong to its host name: `www.example.com` and `example.com` are two different sites, so redirect one to the other. With `https` the session cookie is marked secure. | With a wrong address nobody can sign in. |
+| `QUADTAX_ACCOUNTS_DB` | Optional (default `accounts.sqlite3` in `QUADTAX_FILINGS_DIR`) | Accounts, passkeys, sessions and signed consents. Must survive a deploy and be backed up. | N/A |
+| `QUADTAX_COMPANY_NAME` | Optional (default `QuadTax`) | Your legal name in the consent that filers sign. | N/A |
+| `QUADTAX_MODEL_HOSTS` | Optional, OpenRouter only (default `decart`) | The only hosts OpenRouter may use. The consent names them, so a change asks every filer to sign again. Before you add one, check on OpenRouter that it is in the United States and keeps nothing. | A paper is not read when none of them can. |
+| `QUADTAX_ALERT_WEBHOOK` | Recommended, engine **and** website | Webhook of a Slack, Google Chat or Discord channel for error alerts. See §4. | Unset = errors are only in the log. |
 | `OPENAI_API_KEY` | Required for reading documents only | Reads uploaded documents (`src/intake/document_extractor.py`). Computing the return never uses it. Read directly by the `openai` SDK inside `src/llm_config.py`. | Not fail-closed at the API-auth layer — the server starts, and `/draft` and `/submit` work. `GET /api/v1/healthz` reports `llm_api_key_configured: false` so you can see the gap without triggering a live LLM call. If unset, every upload is reported as unreadable. |
 | `OPENAI_BASE_URL` | Optional | Routes OpenAI-SDK calls through an alternate OpenAI-API-compatible provider (e.g. OpenRouter) instead of `api.openai.com`. Read in `src/llm_config.py`. | Unset = default OpenAI endpoint. With OpenRouter, every request demands hosts with zero data retention. |
 | `OPENAI_PRIMARY_MODEL` / `OPENAI_SECONDARY_MODEL` | Optional | Override the `gpt-4o-2024-08-06` / `gpt-4o-mini` model pair used for structured-output calls (`src/llm_config.py`). Note: when pointing at OpenRouter, ids must be vendor-prefixed (e.g. `openai/gpt-4o`). | Defaults hardcoded in `llm_config.py`. |
@@ -30,16 +36,15 @@ process supervisor or shell sources it before `uvicorn`/`gunicorn` starts).
 | `QUADTAX_SEND_IMAGES` | Optional (default `false`) | By default pages are read on this server (`src/intake/local_ocr.py`, instant for digital PDFs, 1 to 3 seconds for a scan or photo) and only text goes to the model. `true` sends page images to a vision model instead and skips the check that every amount is printed on the paper. | N/A |
 | `QUADTAX_DUAL_EXTRACT` | Optional | Set to `true` to enable a second-model cross-check of numeric OCR fields; a mismatch routes the filing into the human-review gate instead of silently trusting one extraction. See `src/agents/_llm_safety.py`. | Unset = single-extraction path only. |
 | `QUADTAX_CORS_ORIGINS` | Optional (default: `http://localhost:3000,http://127.0.0.1:3000`) | Comma-separated list of allowed CORS origins, read in `src/api/main.py`. **Must be pinned to your real frontend origin(s) in production** — the localhost defaults are dev-only and won't match a deployed frontend. | N/A — CORS just rejects browser requests from unlisted origins; it doesn't fail closed at startup. |
-| `QUADTAX_AUDIT_DIR` | Optional | Directory root for persisted JSONL audit trails. See §4 below. | Unset = audit entries stay in-memory on `state.audit_trail` only, nothing written to disk. |
-| `QUADTAX_FILINGS_DIR` | Optional (default `outputs`) | Where generated returns are written, one directory per filing. Put it on an encrypted volume; share it between machines if you run more than one. | N/A |
+| `QUADTAX_AUDIT_DIR` | Optional | Folder for the encrypted decision log of each filing. See §4. | Unset = nothing is written. |
+| `QUADTAX_FILINGS_DIR` | Optional (default `outputs`) | Where finished returns are written, encrypted, one directory per filer and filing. | N/A |
 | `QUADTAX_RETENTION_HOURS` | Optional (default `24`) | Returns older than this are deleted hourly and can no longer be downloaded. | N/A |
 | `QUADTAX_TRUSTED_PROXIES` | Optional (default `1`) | How many of your own proxies add an address to `X-Forwarded-For`. Rate limits count per visitor, and the engine reads the visitor's address that many places from the end of that header; what stands before it can be made up. See §6. | Too low: all visitors share one limit. Too high: visitors can dodge the limit. |
 | `QUADTAX_RATE_LIMIT_STORAGE` | Optional (default `memory://`) | Where rate-limit counters live. In memory, every worker counts separately; use `redis://…` to count together (needs `pip install redis`). | N/A |
 
-**Fail-closed summary:** the only variable this API actively fails closed on
-is `QUADTAX_API_KEY`. A missing or placeholder value takes down every
-authenticated endpoint (a missing key also stops the server from starting) —
-so a bad deploy is immediately visible rather than silently insecure.
+**Fail-closed summary:** the server does not start without `QUADTAX_API_KEY` and a real
+`QUADTAX_STORAGE_KEY`, and a placeholder API key takes down every endpoint, so a bad
+deploy is immediately visible rather than silently insecure.
 `OPENAI_API_KEY` fails at the point of
 use, and `GET /api/v1/healthz` surfaces the gap proactively via
 `checks.api_key_configured` / `checks.llm_api_key_configured` so you can
@@ -55,8 +60,8 @@ curl -s https://your-deployment/api/v1/healthz | python3 -m json.tool
 
 returns `"status": "ok"` with every check `true`. A `503` with
 `"status": "degraded"` means at least one of `api_key_configured`,
-`llm_api_key_configured`, or `templates_present` is false — the response
-body tells you which.
+`llm_api_key_configured`, `templates_present` or `storage_ready` (writable, with 300 MB
+free) is false — the response body tells you which.
 
 ---
 
@@ -80,6 +85,14 @@ body tells you which.
   personnel changes, and never logged (the comparison in `auth.py` uses
   `hmac.compare_digest` and only logs that the check failed, never the
   submitted value).
+- **`QUADTAX_STORAGE_KEY`** opens every stored return and consent. Keep it in the secret
+  store of your hosting provider, not in the same place as the disk or its backups. Give
+  a second person access to a copy: signed consents are kept for three years, and without
+  the key nobody can read them again.
+  To change it, put the new key in front and keep the old one: `QUADTAX_STORAGE_KEY=new,old`.
+  After two days all returns under the old key are gone and the consents are locked again
+  with the new one, so remove the old key. Do this once a year, when someone who knew it
+  leaves, or at once when it may have leaked. It also makes old backups unreadable.
 - **The frontend must never hold this key client-side.** Per the README's
   auth note, the Next.js client only talks to same-origin proxy routes
   (`/api/ocr`, `/api/draft`, `/api/submit`, `/api/filings/…`) that hold `QUADTAX_API_KEY`
@@ -88,11 +101,6 @@ body tells you which.
 - **`OPENAI_API_KEY`** can spend money, also with a free primary model: set a limit at the provider.
   `/ocr` is limited to 60 requests a minute per visitor and 600 for everyone together
   (`src/api/rate_limit.py`).
-- **The audit trail can contain sensitive filing data.** `QUADTAX_AUDIT_DIR`
-  (§4) writes JSONL to disk without identity and bank details, but with income
-  amounts and treaty articles. The engine makes its folders and files readable only
-  by its own user. Do not copy them into backups that outlive the filing:
-  `DELETE /filings/{id}` and the 24-hour limit cannot reach those.
 
 ---
 
@@ -171,49 +179,56 @@ WantedBy=multi-user.target
 
 ---
 
-## 4. Log rotation / audit trail
+## 4. Errors, alerts and logs
 
-The engine's audit mechanism (`src/orchestrator/audit.py::record`) is
-distinct from ordinary application logs:
+**Alerts.** With `QUADTAX_ALERT_WEBHOOK` set, every error of the engine
+(`src/api/alerts.py`) and of the website (`src/lib/alert.ts`) goes to your chat channel:
+what kind of error, and where in the code. The same error is told once an hour per
+process, with the number held back in between. To set it up:
 
-- Every state-mutating pipeline step appends a structured entry (layer,
-  function, input/output hashes, a plain-English rationale, and small
-  redacted previews) to `state.audit_trail` in memory. This always happens,
-  regardless of configuration, and is what powers the "Why this number?"
-  narrative and the human-review gate.
-- **If and only if `QUADTAX_AUDIT_DIR` is set**, each entry is *additionally*
-  persisted as one JSON line appended to
-  `<QUADTAX_AUDIT_DIR>/<filing_id or "default">/audit.jsonl`. The directory
-  is created on demand (`Path.mkdir(parents=True, exist_ok=True)`), and a
-  write failure is logged as a warning rather than raised (it never breaks
-  the request).
-- `POST /api/v1/submit` gives every filing its own id, so each filing has its own
-  audit file, and `DELETE /api/v1/filings/{id}` erases it with the forms.
-- **PII redaction:** the whole identity section (names, addresses, birth date, SSN,
-  ITIN, passport) and bank details are replaced with `"[REDACTED]"` in the
-  human-readable preview before it's written (`audit.py`), though the full values
-  are still hashed (SHA-256, truncated) for tamper-detection. Treat
-  `audit.jsonl` files as sensitive regardless — amounts are not redacted.
-- **This module does not rotate or cap file size itself** — it only appends.
-  If you set `QUADTAX_AUDIT_DIR` in production, put it under your platform's
-  log rotation (`logrotate` on a VM, your log-shipping sidecar's rotation
-  policy in a container platform, etc.) or point it at a volume you monitor
-  for growth. There is no built-in cap.
-- **Ordinary application logs** go to stdout/stderr by default under
-  uvicorn/gunicorn — route those through your platform's standard log
-  collection rather than a file this app manages. `src/api/private_logs.py` keeps
-  personal data out of them: an error is logged with its kind and the lines of code
-  it passed through, but without its message, and filing ids are cut to six
-  letters. A filer who sees "Reference: 4e018c156c38" gives you the text to search for.
+1. In Slack: *Apps → Incoming Webhooks → Add*. In Discord: *Channel settings →
+   Integrations → Webhooks*. Copy the address and treat it like a password.
+2. Set it for the engine and for the website, then run `python -m src.cli test-alert`.
+3. Let an outside monitor (UptimeRobot, Better Stack or similar) call
+   `https://your-site/api/health` every few minutes. It answers 503 when the engine is
+   down or cannot store returns. Alerts cannot tell you that: a dead server sends nothing.
+
+**Personal data.** `src/api/private_logs.py` keeps it out of the log and the alerts: an
+error is reported with its kind and the lines of code it passed through, but without its
+message, and ids are cut to six letters. A filer who sees "Reference: 4e018c156c38" gives
+you the text to search for. Never paste a filer's data into the alert channel.
+
+**The decision log** (optional, `QUADTAX_AUDIT_DIR`) keeps the reason for every number of a
+return in `<dir>/<filing>/audit.sealed`: encrypted, without names, addresses and account
+numbers, and deleted with the filing. Read one with `python -m src.cli read-log FILING_ID`.
 
 ---
 
-## 5. Output-file retention
+## 5. What is kept, and for how long
 
-Each filing is one directory under `QUADTAX_FILINGS_DIR`. The server deletes
-directories older than `QUADTAX_RETENTION_HOURS` (24 by default) every hour, and
-refuses to serve them once expired even if the hourly sweep has not run yet.
-`DELETE /api/v1/filings/{id}` erases one immediately. No cron job is needed.
+| What | Where | Until |
+|---|---|---|
+| Uploaded papers | Memory only | They are read |
+| Single forms while they are made | `/dev/shm`, a disk in memory | The packets are ready |
+| Finished packets and the results page | `QUADTAX_FILINGS_DIR`, encrypted | `QUADTAX_RETENTION_HOURS` (24), the filer deletes them, or three newer ones exist |
+| Decision log | `QUADTAX_AUDIT_DIR`, encrypted | With its filing |
+| Sessions | `QUADTAX_ACCOUNTS_DB`, as hashes | 30 minutes without use, at most 12 hours |
+| Account and passkey (no name, no email) | `QUADTAX_ACCOUNTS_DB` | 400 days without use, or the filer deletes it |
+| Signed consents (name, date, text) | `QUADTAX_ACCOUNTS_DB`, encrypted | 3 years, also after the account is deleted |
+
+The server deletes what is over every hour. No cron job is needed. `python -m src.cli
+consents` prints all signed consents, for a lawyer or an inspector.
+
+**Back up** `QUADTAX_ACCOUNTS_DB` once a day (`sqlite3 accounts.sqlite3 ".backup copy"`), and
+nothing else: a backup of the returns would outlive the 24 hours we promise.
+
+**Docker** gives a container only 64 MB of `/dev/shm`. One return needs about 4 MB there, so
+that is enough; `--shm-size=256m` leaves room for forms of a server that was killed. Without `/dev/shm` (macOS, Windows) the
+engine uses the normal temporary folder and says so in the log.
+
+**Several machines.** The accounts are in SQLite, a file that serves all workers of one
+machine. Before you add a second machine, move `src/api/accounts.py` to a shared database
+such as PostgreSQL and `QUADTAX_FILINGS_DIR` to shared storage.
 
 ---
 
@@ -252,8 +267,8 @@ With more proxies in a row, each adding an address, set `QUADTAX_TRUSTED_PROXIES
 
 ## 7. Deploy notes (zero-downtime-ish)
 
-This is a small, stateless FastAPI service — no database migrations, no
-distributed coordination — so a full blue-green or canary setup is more
+This is a small FastAPI service with one SQLite file and no
+distributed coordination, so a full blue-green or canary setup is more
 infrastructure than this app currently warrants. A proportionate approach:
 
 - **Multiple workers, rolling restart.** With `--workers N > 1` (uvicorn) or
@@ -269,17 +284,11 @@ infrastructure than this app currently warrants. A proportionate approach:
   production traffic to it (this is cheap and network-free by design — see
   the docstring in `main.py` — so it's safe to poll aggressively during a
   deploy).
-- **No in-memory state to preserve across restarts** beyond a single
-  in-flight request's `state.audit_trail` (which is also persisted to disk
-  immediately per-entry when `QUADTAX_AUDIT_DIR` is set, so a mid-request
-  restart loses at most the not-yet-persisted entries of that one request,
-  not history). There's no session store or cache to warm.
-- **If deploying behind a load balancer with 2+ instances**, this is
-  sufficient for true zero-downtime deploys today: deploy to one instance,
-  wait for its `/api/v1/healthz` to go green, then move to the next. A
-  single-instance deployment will have a brief gap during process restart —
-  acceptable for this app's current traffic profile, but worth knowing
-  going in.
+- **Nothing in memory to preserve across restarts.** Sessions are in the accounts
+  database, so filers stay signed in during a deploy. Keep that file and the filings on a
+  disk that the deploy does not replace.
+- **One machine for now** (see §5), so a deploy has a brief gap while the process
+  restarts. The website shows "try again in a minute" during it.
 - **CI gate before any deploy.** `.github/workflows/ci.yml` runs on every
   push and pull request: the backend pytest suite, a frontend typecheck +
   `next build`, and an OpenAPI schema-drift check (regenerates

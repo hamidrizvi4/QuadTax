@@ -268,13 +268,23 @@ class IncomeAgent:
 
         for entry in parsed_1042s:
             total_1042s_gross += entry.box_2_gross_income
-            result = mapper.route_1042s_income(
-                income_code=entry.box_1_income_code,
-                gross_amount=entry.box_2_gross_income,
-                requires_services=requires_services,
-                is_qualified_expense=is_qualified_expense,
-                visa_type=current_state.residency.visa_type or "F-1",
-            )
+            try:
+                result = mapper.route_1042s_income(
+                    income_code=entry.box_1_income_code,
+                    gross_amount=entry.box_2_gross_income,
+                    requires_services=requires_services,
+                    is_qualified_expense=is_qualified_expense,
+                    visa_type=current_state.residency.visa_type or "F-1",
+                )
+            except ValueError:
+                current_state.requires_human_review.append(
+                    "We could not read the income code (box 1) of a Form 1042-S for "
+                    f"${entry.box_2_gross_income:,.2f}, or do not know it. Go back and correct it "
+                    "from your paper. If you go on, we tax this income at 30%, which may be too much."
+                )
+                result = {
+                    "category": "FDAP", "bucket": "other", "taxable_amount": entry.box_2_gross_income
+                }
             amount = result["taxable_amount"]
             exemption = entry.box_3a_exemption_code.lstrip("0")
             if exemption == "4":
