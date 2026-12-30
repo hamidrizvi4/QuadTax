@@ -5,9 +5,9 @@ which:
 
     * Appends a structured :class:`AuditEntry` to ``state.audit_trail``
       (a plain list of dicts so Pydantic can serialize it).
-    * Optionally persists each entry as one line of JSONL to
-      ``outputs/<filing_id>/audit.jsonl`` when ``QUADTAX_AUDIT_DIR`` is set
-      in the environment.
+    * Optionally persists each entry, encrypted, as one line of
+      ``<QUADTAX_AUDIT_DIR>/<filing_id>/audit.sealed`` when that variable is set.
+      ``python -m src.cli read-log <filing_id>`` prints it.
 
 The audit trail powers three downstream consumers:
 
@@ -20,6 +20,7 @@ The audit trail powers three downstream consumers:
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
@@ -27,14 +28,16 @@ import os
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Iterator, Optional
+
+from src import vault
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
 
 logger = logging.getLogger(__name__)
 
-_AUDIT_DIR_ENV = "QUADTAX_AUDIT_DIR"
+AUDIT_DIR_ENV = "QUADTAX_AUDIT_DIR"
 
 # Field names that carry direct identifiers / financial account numbers. These
 # must never be written to the audit log in plaintext — full values are hashed
@@ -158,15 +161,26 @@ def record(
     # Use a plain dict to keep ReturnStateObject Pydantic-friendly.
     state.audit_trail.append(entry.to_dict())
 
-    audit_dir = os.environ.get(_AUDIT_DIR_ENV)
+    audit_dir = os.environ.get(AUDIT_DIR_ENV)
     if audit_dir:
         try:
-            path = Path(audit_dir) / (filing_id or "default") / "audit.jsonl"
+            path = log_path(filing_id or "default")
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            line = json.dumps(entry.to_dict(), default=_json_default).encode()
             handle = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-            with open(handle, "a", encoding="utf-8") as f:
-                f.write(json.dumps(entry.to_dict(), default=_json_default) + "\n")
-        except OSError as exc:
-            logger.warning("Failed to persist audit entry to %s: %s", audit_dir, exc)
+            with open(handle, "ab") as f:
+                f.write(base64.b64encode(vault.seal(line, path.parent.name)) + b"\n")
+        except (OSError, vault.VaultError) as exc:
+            logger.error("Failed to persist an audit entry: %s", type(exc).__name__)
 
     return entry
+
+
+def log_path(filing_id: str) -> Path:
+    return Path(os.environ[AUDIT_DIR_ENV]) / filing_id / "audit.sealed"
+
+
+def read_log(filing_id: str) -> Iterator[dict]:
+    """The decision log of one filing, decrypted."""
+    for line in log_path(filing_id).read_bytes().splitlines():
+        yield json.loads(vault.unseal(base64.b64decode(line), filing_id))

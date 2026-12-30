@@ -1,8 +1,7 @@
 """Tests for the audit log."""
 
-import json
 
-from src.orchestrator.audit import _stable_hash, record
+from src.orchestrator.audit import _stable_hash, record, read_log
 from src.orchestrator.state import ReturnStateObject
 
 
@@ -32,7 +31,7 @@ class TestAuditTrail:
         b = _stable_hash({"x": 2})
         assert a != b
 
-    def test_record_persists_to_jsonl_when_env_set(self, tmp_path, monkeypatch):
+    def test_record_persists_encrypted_when_env_set(self, tmp_path, monkeypatch):
         monkeypatch.setenv("QUADTAX_AUDIT_DIR", str(tmp_path))
         state = ReturnStateObject()
         state.filing_id = "fixture-001"
@@ -45,11 +44,9 @@ class TestAuditTrail:
             outputs={"status": "nonresident_alien"},
             rationale="F-1 in year 2 of 5 — exempt under §7701(b)(5).",
         )
-        log_path = tmp_path / "fixture-001" / "audit.jsonl"
-        assert log_path.exists()
-        lines = log_path.read_text().strip().split("\n")
-        assert len(lines) == 1
-        parsed = json.loads(lines[0])
+        on_disk = (tmp_path / "fixture-001" / "audit.sealed").read_bytes()
+        assert b"L1" not in on_disk and b"300" not in on_disk
+        (parsed,) = read_log("fixture-001")
         assert parsed["filing_id"] == "fixture-001"
         assert parsed["layer"] == "L1"
 

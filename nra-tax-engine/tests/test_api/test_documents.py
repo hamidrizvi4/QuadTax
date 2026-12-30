@@ -13,10 +13,15 @@ from src.api.main import app
 from src.api.rate_limit import client_key
 from src.intake.document_extractor import FileReport, OcrResult
 from src.llm_config import ModelUnavailableError
+from tests import signed_in
 from tests.test_returns.filers import DOCUMENTS
 
-AUTH = {"Authorization": "Bearer test-key-not-a-secret"}
-client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def client():
+    global browser
+    browser = signed_in.filer()
 
 
 @pytest.fixture
@@ -29,7 +34,7 @@ def reader():
 
 
 def upload(data=b"%PDF-1.4", name="w2.pdf", **headers):
-    return client.post("/api/v1/ocr", files={"file": (name, data)}, headers={**AUTH, **headers})
+    return browser.post("/api/v1/ocr", files={"file": (name, data)}, headers=headers)
 
 
 def test_one_file_per_request(reader):
@@ -46,8 +51,14 @@ def test_empty_and_oversized_files_never_reach_the_model(reader, monkeypatch):
     reader.assert_not_called()
 
 
-def test_upload_needs_the_api_key(reader):
-    assert client.post("/api/v1/ocr", files={"file": b"x"}).status_code == 401
+def test_an_upload_needs_the_key_a_sign_in_and_a_consent(reader):
+    files = {"file": b"x"}
+    assert TestClient(app).post("/api/v1/ocr", files=files).status_code == 401
+    response = TestClient(app, headers=signed_in.AUTH).post("/api/v1/ocr", files=files)
+    assert (response.status_code, response.json()["detail"]) == (401, {"error": "signed_out"})
+    response = signed_in.filer(agreed=False).post("/api/v1/ocr", files=files)
+    assert (response.status_code, response.json()["detail"]) == (403, {"error": "consent_required"})
+    reader.assert_not_called()
 
 
 def test_limit_counts_each_browser_not_our_own_web_server(reader):
@@ -116,15 +127,15 @@ def test_uploads_stay_in_memory(reader):
     ],
 )
 def test_impossible_papers_are_refused(paper, problem):
-    response = client.post("/api/v1/draft", json={"documents": [paper]}, headers=AUTH)
+    response = browser.post("/api/v1/draft", json={"documents": [paper]})
     assert response.status_code == 422
     assert problem in response.json()["detail"][0]["msg"]
 
 
 def test_an_error_does_not_send_the_input_back():
     body = b'{"documents": [{"w2s": [{"employee_name": "PRIYA SHARMA", "box_1_wages": Infinity}]}]}'
-    response = client.post(
-        "/api/v1/draft", content=body, headers={**AUTH, "Content-Type": "application/json"}
+    response = browser.post(
+        "/api/v1/draft", content=body, headers={"Content-Type": "application/json"}
     )
     assert response.status_code == 422
     assert "SHARMA" not in response.text
@@ -139,7 +150,7 @@ def test_misread_values_are_asked_for_instead_of_breaking_the_draft():
         "w2s": [{"employee_name": "WEI ZHANG", "box_1_wages": 5000}],
         "i94": {"latest_entry_date": "last fall", "travel_events": [{"date": "0204-08-01", "kind": "arrival"}]},
     }
-    draft = client.post("/api/v1/draft", json={"documents": [papers]}, headers=AUTH).json()
+    draft = browser.post("/api/v1/draft", json={"documents": [papers]}).json()
     identity, fields = draft["intake"]["identity"], {f["path"]: f for f in draft["fields"]}
     assert (identity["first_name"], identity["last_name"]) == ("Wei", "ZHANG")
     assert identity["date_of_birth"] is None and fields["identity.date_of_birth"]["needs_answer"]
@@ -150,7 +161,7 @@ def test_draft_merges_documents_in_any_order():
     parts = DOCUMENTS["india_fica"]
     split = [{key: value} for key, value in parts.items()]
     bodies = [
-        client.post("/api/v1/draft", json={"documents": docs}, headers=AUTH).json()["intake"]
+        browser.post("/api/v1/draft", json={"documents": docs}).json()["intake"]
         for docs in (split, split[::-1])
     ]
     assert bodies[0] == bodies[1]
@@ -159,8 +170,7 @@ def test_draft_merges_documents_in_any_order():
 
 
 def test_no_income_asks_nothing_about_income():
-    fields = client.post(
-        "/api/v1/draft", json={"documents": [DOCUMENTS["no_income"]]}, headers=AUTH
-    ).json()["fields"]
+    papers = [DOCUMENTS["no_income"]]
+    fields = browser.post("/api/v1/draft", json={"documents": papers}).json()["fields"]
     paths = {f["path"] for f in fields}
     assert not {p for p in paths if p.startswith(("ny.", "banking.", "income.", "extras."))}

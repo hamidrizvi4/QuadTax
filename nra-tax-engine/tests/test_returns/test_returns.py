@@ -5,19 +5,20 @@ the IRS / New York tax-table method, not copied from the engine's output.
 """
 
 import json
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import patch
 
 import pypdfium2
 import pytest
-from fastapi.testclient import TestClient
 from pypdf import PdfReader
 
-from src.api.main import app
+from src.api import filings
 from src.assembly.form_populator import _template_stem
+from tests import signed_in
 from tests.test_returns.filers import ANSWERS, DOCUMENTS
 
 TEMPLATES = Path("assets/templates/2025")
-AUTH = {"Authorization": "Bearer test-key-not-a-secret"}
 
 
 def _overlay(base, changes):
@@ -32,25 +33,22 @@ class Return:
     """A filed return: the API response plus what is printed on each form."""
 
     def __init__(self, filer, root):
-        client = TestClient(app)
-        draft = client.post(
-            "/api/v1/draft", json={"documents": [DOCUMENTS[filer]]}, headers=AUTH
-        ).json()
+        client = signed_in.filer()
+        draft = client.post("/api/v1/draft", json={"documents": [DOCUMENTS[filer]]}).json()
         self.draft = draft
         _overlay(draft["intake"], ANSWERS[filer])
-        response = client.post(
-            "/api/v1/submit",
-            json={"intake": draft["intake"], "documents": draft["documents"]},
-            headers=AUTH,
-        )
+        self.folder = root / filer  # the server forgets the single forms, we read them
+        self.folder.mkdir()
+        with patch.object(filings, "workspace", lambda: nullcontext(self.folder)):
+            response = client.post(
+                "/api/v1/submit",
+                json={"intake": draft["intake"], "documents": draft["documents"]},
+            )
         assert response.status_code == 200, response.text
         self.body = response.json()
-        self.folder = root / self.body["filing_id"]
         self.packets = {p["id"]: p for p in self.body["packets"]}
         self.pdfs = {
-            name: client.get(
-                f"/api/v1/filings/{self.body['filing_id']}/packets/{name}", headers=AUTH
-            ).content
+            name: client.get(f"/api/v1/filings/{self.body['filing_id']}/packets/{name}").content
             for name in self.packets
         }
 
@@ -433,15 +431,11 @@ def test_questions_are_few(returns):
 
 
 def _submit(filer, **teaching):
-    client = TestClient(app)
-    draft = client.post(
-        "/api/v1/draft", json={"documents": [DOCUMENTS[filer]]}, headers=AUTH
-    ).json()
+    client = signed_in.filer()
+    draft = client.post("/api/v1/draft", json={"documents": [DOCUMENTS[filer]]}).json()
     _overlay(draft["intake"], {**ANSWERS[filer], "teaching": teaching})
     return client.post(
-        "/api/v1/submit",
-        json={"intake": draft["intake"], "documents": draft["documents"]},
-        headers=AUTH,
+        "/api/v1/submit", json={"intake": draft["intake"], "documents": draft["documents"]}
     )
 
 

@@ -174,7 +174,7 @@ export function UploadStep({
       <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
         <p className="max-w-md text-sm text-muted">
           We read your files on our server and do not save them. Only their text goes to an AI
-          provider that must not store it. Finished forms are deleted after 24 hours.
+          service that must not store it, without your tax or passport number.
         </p>
         <button
           type="button"

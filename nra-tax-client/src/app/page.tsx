@@ -110,7 +110,11 @@ const QUESTIONS = [
   ],
   [
     'What happens to my documents?',
-    'We read them on our server and do not save them. Only the text goes to an AI provider, which must not store it. Your finished forms are deleted after 24 hours, or right away if you press delete.',
+    'We read them on our server and do not save them. If you agree, their text goes to an AI service, which must not store it. We take out your tax and passport numbers first. Your finished forms are encrypted, open only with your passkey, and are deleted after 24 hours, or right away if you press delete.',
+  ],
+  [
+    'Do I need an account?',
+    'You sign in with a passkey: your fingerprint, face or PIN on your own device. There is no password and we do not ask for your email.',
   ],
   [
     'Can I use this if I am a resident for tax purposes?',

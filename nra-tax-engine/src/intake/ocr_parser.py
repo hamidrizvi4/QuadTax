@@ -14,11 +14,13 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import List
 
 from PIL import Image
 
 from src.intake import open_upload
+from src.intake.masking import MaskedText
 
 
 class UnreadableDocumentError(ValueError):
@@ -30,6 +32,11 @@ class ParsedDocument:
     text: str = ""  # one "[x,y] text" line per printed line, x and y from 0 to 1000
     has_pictures: bool = True  # part of the document may exist only as an image
     pages: List[Image.Image] = field(default_factory=list)
+
+    @cached_property
+    def masked(self) -> MaskedText:
+        """What a model may see. Read ``text`` to the end before asking for this."""
+        return MaskedText(self.text)
 
     def image_parts(self, max_pages: int = 3, detail: str = "high") -> List[dict]:
         """OpenAI ``image_url`` parts. In high detail each page is also sent as two

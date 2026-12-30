@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from starlette.formparsers import MultiPartParser
 
 from src.api.auth import require_api_key
+from src.api.consent import require_consent
 from src.api.guard import MAX_UPLOAD_BYTES
 from src.api.rate_limit import OCR_RATE_LIMIT, OCR_TOTAL_LIMIT, limiter
 from src.intake.document_extractor import DocumentExtractor, OcrResult, Papers, merge_results
@@ -26,7 +27,7 @@ MultiPartParser.spool_max_size = MAX_UPLOAD_BYTES + 1
 _places = threading.BoundedSemaphore(30)
 
 
-@router.post("/api/v1/ocr", response_model=OcrResult)
+@router.post("/api/v1/ocr", response_model=OcrResult, dependencies=[Depends(require_consent)])
 @limiter.limit(OCR_RATE_LIMIT)
 @limiter.limit(OCR_TOTAL_LIMIT, key_func=lambda: "everyone")
 def read_document(

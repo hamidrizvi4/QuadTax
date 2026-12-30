@@ -7,6 +7,14 @@ Usage::
 Reads the documents (any order, any type), prefills the intake from them, applies
 the answers in ``intake.json`` (same shape as the API's IntakePayload; only the
 values you want to add or change), runs the pipeline and writes the packets.
+They are written readable: use this for tests, not for real filers.
+
+For whoever runs the server, with its environment variables set::
+
+    python -m src.cli new-key              a key for QUADTAX_STORAGE_KEY
+    python -m src.cli test-alert           send a test message to the alert channel
+    python -m src.cli read-log FILING_ID   the decision log of one filing
+    python -m src.cli consents             every signed consent, one JSON line each
 """
 
 from __future__ import annotations
@@ -14,15 +22,19 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict
 
+from src import vault
+from src.api import accounts, alerts
 from src.assembly.mailing_packager import MailingPackager
 from src.intake.document_extractor import DocumentExtractor, OcrResult
 from src.intake.intake_schema import IntakePayload
 from src.intake.mcq_router import MCQRouter
 from src.intake.prefill import build_draft, missing_fields
+from src.orchestrator.audit import AUDIT_DIR_ENV, read_log
 from src.orchestrator.engine import TaxEngine
 
 logger = logging.getLogger(__name__)
@@ -102,6 +114,40 @@ def cmd_generate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_new_key(_args: argparse.Namespace) -> int:
+    print(vault.new_key())
+    return 0
+
+
+def cmd_test_alert(_args: argparse.Namespace) -> int:
+    if not os.getenv(alerts.WEBHOOK_ENV):
+        print(f"{alerts.WEBHOOK_ENV} is not set.")
+        return 2
+    try:
+        alerts.post("QuadTax engine: this is a test. Alerts work.")
+    except (OSError, ValueError) as exc:
+        print(f"The message did not arrive: {exc}")
+        return 1
+    print("Sent. Check the channel.")
+    return 0
+
+
+def cmd_read_log(args: argparse.Namespace) -> int:
+    try:
+        for entry in read_log(args.filing_id):
+            print(json.dumps(entry))
+    except (KeyError, FileNotFoundError):
+        print(f"There is no log for this filing. Is {AUDIT_DIR_ENV} set?")
+        return 2
+    return 0
+
+
+def cmd_consents(_args: argparse.Namespace) -> int:
+    for record in accounts.all_consents():
+        print(json.dumps(record))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m src.cli",
@@ -116,6 +162,17 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--output", required=True, help="Output directory.")
     g.add_argument("--tax-year", type=int, default=2025)
     g.set_defaults(func=cmd_generate)
+
+    for name, run, about in (
+        ("new-key", cmd_new_key, "Make a key for QUADTAX_STORAGE_KEY."),
+        ("test-alert", cmd_test_alert, "Send a test message to the alert channel."),
+        ("read-log", cmd_read_log, "Print the decision log of one filing."),
+        ("consents", cmd_consents, "Print every signed consent."),
+    ):
+        command = sub.add_parser(name, help=about)
+        command.set_defaults(func=run)
+        if name == "read-log":
+            command.add_argument("filing_id")
 
     return parser
 

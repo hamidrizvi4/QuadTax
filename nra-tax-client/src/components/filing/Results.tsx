@@ -12,7 +12,8 @@ export function ResultsStep({
   onErased,
 }: {
   filing: Filing;
-  onEdit: () => void;
+  /** Missing for a filer who came back: the answers were never saved. */
+  onEdit?: () => void;
   onErased: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -75,13 +76,15 @@ export function ResultsStep({
 
       <section className="mt-14 flex flex-wrap items-center justify-between gap-4 border-t border-line pt-6">
         <p className="max-w-md text-sm text-muted">
-          Download now. We delete these forms after {filing.expires_in_hours} hours and cannot get
-          them back.
+          We delete these forms in {filing.expires_in_hours} {filing.expires_in_hours === 1 ? 'hour' : 'hours'} and
+          cannot get them back. Until then, your passkey opens them again.
         </p>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn btn-quiet px-5" onClick={onEdit}>
-            Change an answer
-          </button>
+          {onEdit && (
+            <button type="button" className="btn btn-quiet px-5" onClick={onEdit}>
+              Change an answer
+            </button>
+          )}
           {confirming ? (
             <button type="button" className="btn bg-visa px-5 text-white" onClick={erase} onBlur={() => setConfirming(false)} autoFocus>
               Yes, delete everything

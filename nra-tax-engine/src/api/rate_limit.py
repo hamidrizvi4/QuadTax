@@ -50,3 +50,6 @@ limiter = Limiter(
 OCR_RATE_LIMIT = "60/minute"
 OCR_TOTAL_LIMIT = "600/minute"
 SUBMIT_RATE_LIMIT = "20/minute"
+# Making a passkey takes two requests, and so does each sign-in.
+NEW_ACCOUNT_LIMIT = "60/hour"  # a campus can share one address
+SIGN_IN_LIMIT = "30/minute"

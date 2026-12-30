@@ -17,6 +17,15 @@ import pytest
 
 os.environ.setdefault("QUADTAX_API_KEY", "test-key-not-a-secret")
 os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-a-real-key")
+os.environ["QUADTAX_STORAGE_KEY"] = "dGVzdC1rZXktMC0xLTItMy00LTUtNi03LTgtOS1hYmM="
+
+
+@pytest.fixture(autouse=True)
+def _own_disk(tmp_path_factory, monkeypatch):
+    """Accounts and returns of one test are not there in the next."""
+    folder = tmp_path_factory.mktemp("filings")
+    monkeypatch.setenv("QUADTAX_FILINGS_DIR", str(folder))
+    monkeypatch.setenv("QUADTAX_ACCOUNTS_DB", str(folder / "db" / "accounts.sqlite3"))
 
 
 @pytest.fixture(autouse=True)

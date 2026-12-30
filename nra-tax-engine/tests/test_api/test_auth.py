@@ -6,6 +6,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from src.api.main import app
+from tests import signed_in
 
 client = TestClient(app)
 
@@ -64,41 +65,15 @@ def test_auth_401_if_invalid():
         assert "Invalid API key" in r.json()["detail"]
 
 
-def test_auth_passes_with_valid_key():
-    """Valid token must not get 401 (body validation is irrelevant here)."""
+def test_the_key_alone_is_not_enough():
+    """Our website holds the key for everyone, so each filer must be signed in too."""
     with patch.dict(os.environ, {"QUADTAX_API_KEY": "secret123"}):
-        r = client.post(
-            "/api/v1/submit",
-            json={"intake": {}},  # missing required sub-fields → 422, but auth passes
-            headers={"Authorization": "Bearer secret123"},
-        )
-        assert r.status_code != 401  # auth passed
+        for method, path in (("POST", "ocr"), ("POST", "submit"), ("GET", "no-such-path")):
+            r = client.request(method, f"/api/v1/{path}", headers={"Authorization": "Bearer secret123"})
+            assert (r.status_code, r.json()["detail"]) == (401, {"error": "signed_out"})
 
 
-def test_auth_on_ocr():
-    """OCR endpoint protected too — valid key must not get 401."""
-    with patch.dict(os.environ, {"QUADTAX_API_KEY": "secret123"}):
-        with patch("src.api.ocr_endpoint.DocumentExtractor") as mock_ext:
-            mock_ext.return_value.extract_all.return_value = {
-                "i94": None,
-                "w2s": [],
-                "form_1042s": [],
-                "form_1099s": [],
-            }
-            r = client.post(
-                "/api/v1/ocr",
-                data={"tax_year": "2025"},
-                headers={"Authorization": "Bearer secret123"},
-            )
-            assert r.status_code != 401  # auth passed
-
-
-def test_auth_on_packet():
-    """Packet endpoint protected too — valid key must not get 401."""
-    with patch.dict(os.environ, {"QUADTAX_API_KEY": "secret123"}):
-        r = client.get(
-            "/api/v1/packet",
-            params={"path": "outputs/x.pdf"},
-            headers={"Authorization": "Bearer secret123"},
-        )
-        assert r.status_code != 401  # auth passed
+def test_key_and_sign_in_reach_the_endpoint():
+    browser = signed_in.filer()
+    assert browser.post("/api/v1/submit", json={"intake": {}}).status_code == 422
+    assert browser.get("/api/v1/no-such-path").status_code == 404

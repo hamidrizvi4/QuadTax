@@ -142,12 +142,12 @@ class TestSafeParse:
 
 
 def test_openrouter_requests_demand_zero_data_retention(monkeypatch):
-    """Tax documents may only go to hosts that keep nothing."""
+    """Tax documents may only go to hosts that keep nothing and that the filer agreed to."""
     from src.llm_config import provider_options
 
     monkeypatch.setenv("OPENAI_BASE_URL", "https://openrouter.ai/api/v1")
     provider = provider_options()["extra_body"]["provider"]
-    assert provider == {"zdr": True, "data_collection": "deny"}
+    assert provider == {"only": ["decart"], "zdr": True, "data_collection": "deny"}
 
     monkeypatch.setenv("OPENAI_FALLBACK_MODELS", "a/one, b/two")
     assert provider_options()["extra_body"]["models"] == ["a/one", "b/two"]

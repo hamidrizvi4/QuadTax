@@ -6,6 +6,284 @@
     "version": "0.5.0"
   },
   "paths": {
+    "/api/v1/account/new/options": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "New Account Options",
+        "description": "Step 1 of a new account: what the browser needs to make a passkey.",
+        "operationId": "new_account_options_api_v1_account_new_options_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/account/new": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "New Account",
+        "description": "Step 2: keep the public half of the passkey, and sign in.",
+        "operationId": "new_account_api_v1_account_new_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Answer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/account/sign-in/options": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign In Options",
+        "operationId": "sign_in_options_api_v1_account_sign_in_options_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/account/sign-in": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign In",
+        "operationId": "sign_in_api_v1_account_sign_in_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "type": "object",
+                "title": "Answer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/account": {
+      "get": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Me",
+        "operationId": "me_api_v1_account_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Delete Account",
+        "description": "GDPR Art. 17: the account, its passkey, sessions and returns. Signed consents stay.",
+        "operationId": "delete_account_api_v1_account_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/account/sign-out": {
+      "post": {
+        "tags": [
+          "account"
+        ],
+        "summary": "Sign Out",
+        "operationId": "sign_out_api_v1_account_sign_out_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/consent": {
+      "get": {
+        "tags": [
+          "consent"
+        ],
+        "summary": "Show Consent",
+        "operationId": "show_consent_api_v1_consent_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsentText"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "consent"
+        ],
+        "summary": "Sign Consent",
+        "operationId": "sign_consent_api_v1_consent_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signature"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
+    "/api/v1/consent/copy": {
+      "get": {
+        "tags": [
+          "consent"
+        ],
+        "summary": "Consent Copy",
+        "description": "The signed consent, for the filer to keep.",
+        "operationId": "consent_copy_api_v1_consent_copy_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "APIKeyHeader": []
+          }
+        ]
+      }
+    },
     "/api/v1/ocr": {
       "post": {
         "tags": [
@@ -173,7 +451,7 @@
           "tax"
         ],
         "summary": "Download Packet",
-        "description": "Download one packet. The id is random, so it cannot be guessed or enumerated.",
+        "description": "Download one packet of the signed-in filer.",
         "operationId": "download_packet_api_v1_filings__filing_id__packets__packet__get",
         "security": [
           {
@@ -308,6 +586,33 @@
           "sets"
         ],
         "title": "Choice"
+      },
+      "ConsentText": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Changes with every word of the text."
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "paragraphs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Paragraphs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "title",
+          "paragraphs"
+        ],
+        "title": "ConsentText"
       },
       "Draft": {
         "properties": {
@@ -1627,6 +1932,41 @@
         "title": "IntakeTeaching",
         "description": "This US stay of a professor or researcher. Their treaty article depends on it."
       },
+      "Me": {
+        "properties": {
+          "account": {
+            "type": "string",
+            "title": "Account",
+            "description": "So a page can tell when another filer signs in."
+          },
+          "consent_signed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consent Signed At",
+            "description": "When the current consent was signed; null: ask for it."
+          },
+          "filings": {
+            "items": {
+              "$ref": "#/components/schemas/TaxProcessResponse"
+            },
+            "type": "array",
+            "title": "Filings",
+            "description": "Returns that can still be downloaded, newest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "account"
+        ],
+        "title": "Me",
+        "description": "What the website needs to know about whoever is signed in."
+      },
       "OcrResult": {
         "properties": {
           "i94": {
@@ -1910,6 +2250,27 @@
         "type": "object",
         "title": "SchoolExtracted",
         "description": "Form I-20 or DS-2019."
+      },
+      "Signature": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 3,
+            "title": "Name",
+            "description": "Typed by the filer."
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "name"
+        ],
+        "title": "Signature"
       },
       "Statement": {
         "properties": {

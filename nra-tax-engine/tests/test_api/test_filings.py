@@ -2,6 +2,7 @@
 
 import copy
 import os
+import shutil
 import time
 from unittest.mock import patch
 
@@ -10,22 +11,24 @@ from fastapi.testclient import TestClient
 from pypdf import PdfReader
 from io import BytesIO
 
+from src import vault
 from src.agents.l4_treaty import TreatyAgent
 from src.api import filings
 from src.api.main import app
 from src.intake.document_extractor import OcrResult
 from src.intake.prefill import build_draft
 from src.orchestrator.state import ReturnStateObject
+from tests import signed_in
 from tests.test_returns.filers import ANSWERS, DOCUMENTS
 
-AUTH = {"Authorization": "Bearer test-key-not-a-secret"}
-client = TestClient(app)
 
 
 @pytest.fixture(autouse=True)
 def root(tmp_path, monkeypatch):
+    global client
     monkeypatch.setenv("QUADTAX_FILINGS_DIR", str(tmp_path))
     monkeypatch.setenv("QUADTAX_AUDIT_DIR", str(tmp_path / "audit"))
+    client = signed_in.filer()
     return tmp_path
 
 
@@ -38,11 +41,11 @@ def payload(filer="india_fica", **identity):
 
 
 def submit(body):
-    return client.post("/api/v1/submit", json=body, headers=AUTH)
+    return client.post("/api/v1/submit", json=body)
 
 
-def packet(filing_id, name="federal"):
-    return client.get(f"/api/v1/filings/{filing_id}/packets/{name}", headers=AUTH)
+def packet(filing_id, name="federal", by=None):
+    return (by or client).get(f"/api/v1/filings/{filing_id}/packets/{name}")
 
 
 def text(response):
@@ -73,7 +76,7 @@ def test_same_filer_twice_does_not_mix_forms():
     ],
 )
 def test_unknown_ids_are_not_found(path):
-    assert client.get(path, headers=AUTH).status_code == 404
+    assert client.get(path).status_code == 404
 
 
 def test_only_known_packets_can_be_downloaded():
@@ -82,21 +85,69 @@ def test_only_known_packets_can_be_downloaded():
         assert packet(filing_id, name).status_code == 404
 
 
-def test_download_needs_the_api_key():
+def test_only_its_owner_can_reach_a_filing():
     filing_id = submit(payload()).json()["filing_id"]
-    assert client.get(f"/api/v1/filings/{filing_id}/packets/federal").status_code == 401
+    stranger = signed_in.filer()
+    assert packet(filing_id, by=TestClient(app)).status_code == 401  # not even our website
+    assert packet(filing_id, by=TestClient(app, headers=signed_in.AUTH)).status_code == 401
+    assert packet(filing_id, by=stranger).status_code == 404
+    assert stranger.get("/api/v1/account").json()["filings"] == []
+    stranger.delete(f"/api/v1/filings/{filing_id}")
+    assert packet(filing_id).status_code == 200
+
+
+def test_nothing_readable_is_on_the_disk(root):
+    filing_id = submit(payload()).json()["filing_id"]
+    files = [p for p in root.rglob("*") if p.is_file()]
+    names = {p.name for p in files if p.parent.name == filing_id}
+    assert names == {"federal.sealed", "fica_843.sealed", "ny.sealed", "summary.sealed", "audit.sealed"}
+    for path in files:
+        data = path.read_bytes().lower()
+        for readable in (b"%pdf", b"sharma", b"priya", b"234567891", b"234-56-7891", b"refund"):
+            assert readable not in data, path
+    folder = root / client.account / filing_id
+    assert folder.stat().st_mode & 0o777 == 0o700
+    assert (folder / "federal.sealed").stat().st_mode & 0o777 == 0o600
+
+
+def test_a_filing_put_in_a_strangers_folder_does_not_open(root):
+    filing_id, stranger = submit(payload()).json()["filing_id"], signed_in.filer()
+    shutil.copytree(root / client.account, root / stranger.account)
+    with pytest.raises(vault.VaultError):
+        packet(filing_id, by=stranger)
+
+
+def test_a_filer_who_comes_back_finds_the_forms():
+    first = submit(payload()).json()
+    second = submit(payload("china_phd")).json()
+    shown = client.get("/api/v1/account").json()["filings"]
+    assert {f["filing_id"] for f in shown} == {first["filing_id"], second["filing_id"]}
+    assert first["packets"] == next(
+        f["packets"] for f in shown if f["filing_id"] == first["filing_id"]
+    )
+    assert shown[0]["expires_in_hours"] == 23
+
+
+def test_only_the_three_newest_filings_are_kept(root):
+    ids = []
+    for age in (400, 300, 200, 100):
+        ids.append(submit(payload()).json()["filing_id"])
+        then = time.time() - age
+        os.utime(root / client.account / ids[-1], (then, then))
+    assert [packet(i).status_code for i in ids] == [404, 200, 200, 200]
+    assert not (root / "audit" / ids[0]).exists()
 
 
 def test_a_name_cannot_escape_the_filing_directory(root):
     filing_id = submit(payload(first_name="../../../x", last_name="/etc/y")).json()["filing_id"]
     assert packet(filing_id).status_code == 200
-    assert {p.name for p in root.iterdir()} <= {filing_id, "audit"}
+    assert {p.name for p in root.iterdir()} == {client.account, "audit"}
 
 
 def test_erase_removes_everything_and_is_idempotent(root):
     filing_id = submit(payload()).json()["filing_id"]
     for _ in range(2):
-        assert client.delete(f"/api/v1/filings/{filing_id}", headers=AUTH).status_code == 204
+        assert client.delete(f"/api/v1/filings/{filing_id}").status_code == 204
     assert not list(root.rglob(filing_id))
     assert packet(filing_id).status_code == 404
 
@@ -104,11 +155,33 @@ def test_erase_removes_everything_and_is_idempotent(root):
 def test_expired_filings_are_unreachable_then_purged(root):
     filing_id = submit(payload()).json()["filing_id"]
     old = time.time() - filings.retention_seconds() - 60
-    os.utime(root / filing_id, (old, old))
+    os.utime(root / client.account / filing_id, (old, old))
 
     assert packet(filing_id).status_code == 404
+    assert client.get("/api/v1/account").json()["filings"] == []
     assert filings.purge_expired() == 1
-    assert not (root / filing_id).exists()
+    assert not (root / client.account / filing_id).exists()
+
+
+def test_forms_of_a_killed_server_are_removed_from_memory(root, tmp_path_factory, monkeypatch):
+    memory = tmp_path_factory.mktemp("memory")
+    monkeypatch.setattr(filings, "_MEMORY_DISK", memory)
+    left, in_use, foreign = memory / "quadtax-a", memory / "quadtax-b", memory / "other"
+    for folder in (left, in_use, foreign):
+        folder.mkdir()
+    for folder in (left, foreign):
+        os.utime(folder, (0, 0))
+    filings.purge_expired()
+    assert [f.exists() for f in (left, in_use, foreign)] == [False, True, True]
+
+
+def test_readable_packets_from_before_encryption_are_purged(root):
+    old = time.time() - filings.retention_seconds() - 60
+    (root / ("c" * 32)).mkdir()
+    (root / ("c" * 32) / "packet_federal.pdf").write_bytes(b"%PDF")
+    os.utime(root / ("c" * 32), (old, old))
+    filings.purge_expired()
+    assert not (root / ("c" * 32)).exists()
 
 
 def test_the_log_of_a_filing_without_packets_expires_too(root):
@@ -116,7 +189,7 @@ def test_the_log_of_a_filing_without_packets_expires_too(root):
     stopped, recent, foreign = (root / "audit" / name for name in ("a" * 32, "b" * 32, "keep-me"))
     for folder in (stopped, recent, foreign):
         folder.mkdir(parents=True)
-        (folder / "audit.jsonl").write_text("{}")
+        (folder / "audit.sealed").write_text("{}")
     for folder in (stopped, foreign):
         os.utime(folder, (old, old))
 
@@ -125,7 +198,9 @@ def test_the_log_of_a_filing_without_packets_expires_too(root):
     assert recent.exists() and foreign.exists()
 
 
-def test_a_crash_leaks_nothing_and_leaves_nothing(root):
+def test_a_crash_leaks_nothing_and_leaves_nothing(root, tmp_path_factory, monkeypatch):
+    memory = tmp_path_factory.mktemp("memory")
+    monkeypatch.setattr(filings, "_MEMORY_DISK", memory)
     with patch(
         "src.api.main.TaxEngine.run_full_pipeline",
         side_effect=RuntimeError("SECRET_PATH=/home/x 234567891"),
@@ -134,7 +209,8 @@ def test_a_crash_leaks_nothing_and_leaves_nothing(root):
     assert response.status_code == 500
     assert "Reference:" in response.json()["detail"]
     assert "SECRET_PATH" not in response.text and "234567891" not in response.text
-    assert not [p for p in root.iterdir() if p.name != "audit"]
+    assert not [p for p in root.rglob("*") if p.is_file()]
+    assert not list(memory.iterdir())
 
 
 def test_missing_answers_are_listed_with_their_labels():

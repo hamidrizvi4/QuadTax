@@ -6,12 +6,13 @@ The filer drops files in without sorting them. For each one we:
        this machine (:mod:`local_ocr`);
     2. decide what the document is by its printed title, or with one small model
        call when there is none;
-    3. ask the model to *transcribe* that document's fields into a strict schema;
-    4. check that every amount it returns is printed on the page, and that it left
-       no printed amount out.
+    3. replace the identity numbers by made-up ones (:mod:`masking`) and ask the model to
+       *transcribe* that document's fields into a strict schema;
+    4. put the real numbers back, and check that every amount it returns is printed on
+       the page, and that it left no printed amount out.
 
 Only text goes to the model. With ``QUADTAX_SEND_IMAGES=true`` the page images are
-sent to a vision model instead, and steps 1 and 4 are skipped.
+sent to a vision model instead, and all of this but the transcription is skipped.
 
 The model never calculates. Day counts, check digits, country-code conversion
 and W-2 arithmetic checks are plain Python, run on the transcription.
@@ -448,9 +449,9 @@ class DocumentExtractor:
     # -- LLM calls ----------------------------------------------------------
 
     def _call(self, schema, system: str, doc: ParsedDocument, *, detail: str, max_pages: int):
-        content: Any = doc.text[:40000]
+        content: Any = doc.masked.text[:40000]
         if send_images():
-            content = [{"type": "text", "text": f"Text layer:\n{content}"}] if doc.text else []
+            content = [{"type": "text", "text": f"Text layer:\n{doc.text[:40000]}"}] if doc.text else []
             content.extend(doc.image_parts(max_pages=max_pages, detail=detail))
         else:
             system = f"{system}\n\n{local_ocr.LAYOUT_HINT}"
@@ -501,10 +502,11 @@ class DocumentExtractor:
 
     def _transcribe(self, doc: ParsedDocument, doc_type: str, hint: str = ""):
         schema, instructions = _PROMPTS[doc_type]
-        return self._call(
+        answer = self._call(
             schema, f"{_COMMON}\n\n{instructions} {hint}", doc, detail="high",
             max_pages=_DATA_PAGES.get(doc_type, 2),
         )
+        return answer if send_images() else doc.masked.restore(answer)
 
     # -- Post-processing ----------------------------------------------------
 

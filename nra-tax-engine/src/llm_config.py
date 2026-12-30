@@ -10,7 +10,8 @@ import asyncio
 import logging
 import os
 import time
-from typing import Any, Dict
+from typing import Any, Dict, List
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -64,18 +65,40 @@ def send_images() -> bool:
     return os.getenv("QUADTAX_SEND_IMAGES", "false").lower() == "true"
 
 
+# Hosts that OpenRouter lists as American, with their computers in the United States, and
+# as keeping nothing. Others can be named in QUADTAX_MODEL_HOSTS after the same check.
+_HOST_NAMES = {"decart": "Decart", "coreweave": "CoreWeave", "modelrun": "ModelRun"}
+
+
+def _uses_openrouter() -> bool:
+    return "openrouter.ai" in os.getenv("OPENAI_BASE_URL", "")
+
+
+def _hosts() -> List[str]:
+    listed = os.getenv("QUADTAX_MODEL_HOSTS", "decart").split(",")
+    return [host.strip() for host in listed if host.strip()]
+
+
+def recipients() -> List[str]:
+    """Every company that a paper's text can reach. The filer agrees to exactly these."""
+    if _uses_openrouter():
+        return ["OpenRouter", *(_HOST_NAMES.get(host, host) for host in _hosts())]
+    return [urlsplit(os.getenv("OPENAI_BASE_URL", "")).hostname or "OpenAI"]
+
+
 def provider_options() -> Dict[str, Any]:
     """Extra request fields for OpenRouter; none for other providers.
 
-    They keep tax documents out of provider logs and training.
+    They keep tax documents out of provider logs and training, and with the hosts that
+    the filer agreed to.
 
-    OpenRouter forwards a request to one of several hosts. ``zdr`` limits it to
-    hosts that retain nothing; the request fails rather than fall back to others.
-    With OpenAI directly, zero retention is a setting of the account.
+    OpenRouter forwards a request to one of several hosts. ``only`` names those allowed
+    and ``zdr`` limits them to hosts that retain nothing; the request fails rather than
+    fall back to others. With OpenAI directly, zero retention is a setting of the account.
     """
-    if "openrouter.ai" in os.getenv("OPENAI_BASE_URL", ""):
+    if _uses_openrouter():
         body: Dict[str, Any] = {
-            "provider": {"zdr": True, "data_collection": "deny"},
+            "provider": {"only": _hosts(), "zdr": True, "data_collection": "deny"},
             # Copying needs little thought, and some models cannot switch it off.
             "reasoning": {"effort": "low"},
         }

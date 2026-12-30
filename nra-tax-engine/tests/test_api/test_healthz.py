@@ -32,6 +32,7 @@ def test_healthz_ok_when_everything_configured():
         "api_key_configured": True,
         "llm_api_key_configured": True,
         "templates_present": True,
+        "storage_ready": True,
     }
 
 
@@ -80,6 +81,13 @@ def test_healthz_degraded_when_templates_dir_empty(tmp_path, monkeypatch):
     r = client.get("/api/v1/healthz")
     assert r.status_code == 503
     assert r.json()["checks"]["templates_present"] is False
+
+
+def test_healthz_degraded_when_returns_cannot_be_written(tmp_path, monkeypatch):
+    (tmp_path / "file").write_text("")
+    monkeypatch.setenv("QUADTAX_FILINGS_DIR", str(tmp_path / "file"))
+    r = client.get("/api/v1/healthz")
+    assert r.status_code == 503 and r.json()["checks"]["storage_ready"] is False
 
 
 def test_healthz_never_rate_limited():

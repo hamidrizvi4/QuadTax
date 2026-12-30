@@ -47,7 +47,7 @@ def test_only_the_server_can_read_the_log(tmp_path, monkeypatch):
     record(state, layer="L1", function="f", inputs={}, outputs={}, rationale="r")
     folder = tmp_path / ("f" * 32)
     assert folder.stat().st_mode & 0o777 == 0o700
-    assert (folder / "audit.jsonl").stat().st_mode & 0o777 == 0o600
+    assert (folder / "audit.sealed").stat().st_mode & 0o777 == 0o600
 
 
 def test_full_values_still_hashed():

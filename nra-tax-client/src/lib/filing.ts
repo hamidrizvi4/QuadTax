@@ -1,3 +1,10 @@
+import {
+  startAuthentication,
+  startRegistration,
+  type PublicKeyCredentialCreationOptionsJSON,
+  type PublicKeyCredentialRequestOptionsJSON,
+} from '@simplewebauthn/browser';
+
 import type { components } from '@/lib/api-types';
 
 type Schemas = components['schemas'];
@@ -8,6 +15,8 @@ export type Intake = Schemas['IntakePayload'];
 export type Packet = Schemas['Packet'];
 export type Filing = Schemas['TaxProcessResponse'];
 export type Stay = Schemas['IntakeStay'];
+export type Me = Schemas['Me'];
+export type ConsentText = Schemas['ConsentText'];
 
 export const TAX_YEAR = 2025;
 
@@ -35,6 +44,9 @@ export class TryLater extends Error {
   }
 }
 
+/** Sent to the window when a request needs a sign-in or a consent first. */
+export const ACCESS_LOST = 'access-lost';
+
 async function call<T>(path: string, init: RequestInit): Promise<T> {
   let res: Response;
   try {
@@ -45,6 +57,10 @@ async function call<T>(path: string, init: RequestInit): Promise<T> {
   if (res.ok) return res.status === 204 ? (undefined as T) : res.json();
 
   const detail = (await res.json().catch(() => null))?.detail;
+  if (detail?.error === 'signed_out' || detail?.error === 'consent_required') {
+    window.dispatchEvent(new Event(ACCESS_LOST));
+    throw new TryLater('You were signed out. Sign in, then try again.');
+  }
   if (detail?.error === 'human_review_required') throw new NeedsReview(detail.reasons);
   if (detail?.error === 'missing_information') {
     const labels = detail.fields.map((f: { label: string }) => f.label).join(', ');
@@ -68,12 +84,56 @@ async function call<T>(path: string, init: RequestInit): Promise<T> {
   throw new Error(message);
 }
 
-const post = <T>(path: string, body: unknown) =>
+const post = <T>(path: string, body: unknown = {}) =>
   call<T>(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
+
+// ── Who is signed in ─────────────────────────────────────────────────────
+
+/** The signed-in filer, or null. */
+export async function whoAmI(): Promise<Me | null> {
+  const res = await fetch('/api/account').catch(() => null);
+  if (res?.status === 401) return null;
+  if (!res?.ok) throw new Error('We cannot reach our server. Try again in a minute.');
+  return res.json();
+}
+
+/** Asks the device for a fingerprint, face or PIN. */
+async function withDevice<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (e) {
+    if ((e as Error).name === 'NotAllowedError') {
+      throw new Error('That was cancelled or took too long. Try again.');
+    }
+    if ((e as Error).name === 'NotSupportedError') {
+      throw new Error('This device cannot make a passkey. Use a phone or a newer computer.');
+    }
+    throw e;
+  }
+}
+
+export async function createPasskey(): Promise<void> {
+  const options = await post<PublicKeyCredentialCreationOptionsJSON>('/api/account/new/options');
+  await post('/api/account/new', await withDevice(() => startRegistration({ optionsJSON: options })));
+}
+
+export async function signIn(): Promise<void> {
+  const options = await post<PublicKeyCredentialRequestOptionsJSON>('/api/account/sign-in/options');
+  await post('/api/account/sign-in', await withDevice(() => startAuthentication({ optionsJSON: options })));
+}
+
+export const signOut = () => post<void>('/api/account/sign-out');
+export const deleteAccount = () => call<void>('/api/account', { method: 'DELETE' });
+
+export const consentText = () => call<ConsentText>('/api/consent', {});
+export const signConsent = (version: string, name: string) =>
+  post<void>('/api/consent', { version, name });
+
+// ── The return ───────────────────────────────────────────────────────────
 
 /** Reads one paper. When many people upload at once, it waits up to a minute for its turn. */
 export async function readDocument(file: File): Promise<Documents> {
