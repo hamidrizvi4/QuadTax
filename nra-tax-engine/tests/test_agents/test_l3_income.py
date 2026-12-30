@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.agents.l3_income import IncomeAgent, W2Data, Form1042SData
-from src.intake.document_extractor import Form1042SExtracted, OcrResult
+from src.intake.document_extractor import Form1042SExtracted, OcrResult, StateLine, W2Extracted
 from src.orchestrator.state import ReturnStateObject
 
 
@@ -338,3 +338,28 @@ def test_income_that_is_tax_free_by_law_is_not_taxed():
     assert income.fdap_by_type == {"dividends": 700, "interest": 0, "royalties": 0, "other": 50}
     assert income.fdap_taxable_total == 750
     assert (income.school_treaty_exempt, income.school_treaty_exempt_pay) == (5800, 5000)
+
+
+@pytest.mark.parametrize(
+    "ny_box_16, nj_box_16, ny_pay",
+    [
+        (20000, 20000, 20000),  # both states tax all of it: New York counts it all
+        (12000, 8000, 12000),  # split between the states
+    ],
+)
+def test_a_w2_with_lines_for_two_states(ny_box_16, nj_box_16, ny_pay):
+    """The second state's tax counts for the federal return, never as paid to New York."""
+    documents = OcrResult(w2s=[
+        W2Extracted(
+            box_1_wages=20000, box_15_state="NY", box_16_state_wages=ny_box_16, box_17_state_income_tax=700,
+            more_states=[StateLine(state="NJ", wages=nj_box_16, tax=250, local_tax=10)],
+        )
+    ])
+    state = IncomeAgent().process_income(
+        w2_ocr_texts=[], form_1042s_ocr_texts=[], requires_services=False, is_qualified_expense=False,
+        current_state=ReturnStateObject(tax_year=2025), documents=documents,
+    )
+    assert state.income.ny_w2_wages == ny_pay
+    assert state.withholding_report["state_income_tax_w2"] == 960
+    assert state.withholding_report["ny_income_tax_w2"] == 700
+    assert any("New Jersey" in str(note) or "NJ" in str(note) for note in state.notices)

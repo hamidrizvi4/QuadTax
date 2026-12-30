@@ -545,7 +545,6 @@ export interface components {
             form_kind: string;
             /**
              * Gross Amount
-             * @description 1099-INT: box 1. 1099-DIV: box 1a plus box 2a. 1099-B: proceeds. 1099-MISC/NEC: the income boxes added up.
              * @default 0
              */
             gross_amount: number;
@@ -1479,6 +1478,42 @@ export interface components {
             name: string;
         };
         /**
+         * StateLine
+         * @description A second or later line of boxes 15 to 20 of a W-2.
+         */
+        StateLine: {
+            /**
+             * State
+             * @description Two-letter state code in box 15
+             * @default
+             */
+            state: string;
+            /**
+             * Wages
+             * @description Box 16
+             * @default 0
+             */
+            wages: number;
+            /**
+             * Tax
+             * @description Box 17
+             * @default 0
+             */
+            tax: number;
+            /**
+             * Local Wages
+             * @description Box 18
+             * @default 0
+             */
+            local_wages: number;
+            /**
+             * Local Tax
+             * @description Box 19
+             * @default 0
+             */
+            local_tax: number;
+        };
+        /**
          * Statement
          * @description A yes/no line on the forms that is "no" for almost everyone.
          */
@@ -1644,6 +1679,11 @@ export interface components {
              * @default
              */
             box_20_locality_name: string;
+            /**
+             * More States
+             * @description Only if boxes 15 to 20 hold a second line, for another state or city: every line after the first
+             */
+            more_states?: components["schemas"]["StateLine"][];
             /**
              * Employer Name
              * @description Employer name from box c

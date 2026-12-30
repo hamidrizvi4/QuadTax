@@ -57,7 +57,8 @@ def parse_mrz(line1: str, line2: str, today: Optional[date] = None) -> Optional[
     except ValueError:
         return None
 
-    surname, _, given = l1[5:44].partition("<<")
+    # Names hold no digits; a reader may take an O for a 0.
+    surname, _, given = l1[5:44].translate(str.maketrans("01258", "OIZSB")).partition("<<")
 
     def words(s: str) -> str:
         return " ".join(w.capitalize() for w in s.replace("<", " ").split())

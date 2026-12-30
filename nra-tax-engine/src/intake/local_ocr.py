@@ -61,8 +61,8 @@ def _read(image: Image.Image) -> _Reading:
     if not found.txts:
         return _Reading("", 1.0, False)
     lines, tall = [], []
-    for box, text in zip(found.boxes, found.txts):
-        lines.append((box[0][1] / image.height, box[0][0] / image.width, text))
+    for box, top, text in zip(found.boxes, _straightened(np.asarray(found.boxes)), found.txts):
+        lines.append((max(top, 0) / image.height, box[0][0] / image.width, text))
         if len(text) > 2:
             width, height = np.ptp(box, axis=0)
             tall.append(height > width)
@@ -71,6 +71,28 @@ def _read(image: Image.Image) -> _Reading:
         statistics.median(found.scores),
         sum(tall) > len(tall) / 2,
     )
+
+
+def _straightened(boxes: np.ndarray) -> np.ndarray:
+    """The top of each line of text as if the page lay straight.
+
+    On a tilted page the two ends of one row have different heights, and a number seems to
+    belong to the row above or below. The long lines show the tilt. In a photo taken at an
+    angle it changes from the top to the bottom of the page.
+    """
+    start, end = boxes[:, 0].astype(float), boxes[:, 1].astype(float)
+    run = end - start
+    long = run[:, 0] > 3 * np.abs(boxes[:, 3, 1] - start[:, 1])
+    if long.sum() < 5:
+        return start[:, 1]
+    tilt, height, length = run[long, 1] / run[long, 0], start[long, 1], run[long, 0]
+    usual = np.abs(tilt - np.median(tilt)) < 0.03
+    tilt, height, length = tilt[usual], height[usual], length[usual]
+    if usual.sum() >= 12 and np.ptp(height) > np.ptp(start[:, 1]) / 2:
+        change, tilt_at_top = np.polyfit(height, tilt, 1, w=length)
+    else:  # too few lines to see a change
+        change, tilt_at_top = 0.0, np.average(tilt, weights=length)
+    return start[:, 1] - (tilt_at_top + change * start[:, 1]) * start[:, 0]
 
 
 def read_page(image: Image.Image) -> str:

@@ -925,7 +925,6 @@
           "gross_amount": {
             "type": "number",
             "title": "Gross Amount",
-            "description": "1099-INT: box 1. 1099-DIV: box 1a plus box 2a. 1099-B: proceeds. 1099-MISC/NEC: the income boxes added up.",
             "default": 0.0
           },
           "fed_withholding": {
@@ -2272,6 +2271,43 @@
         ],
         "title": "Signature"
       },
+      "StateLine": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "title": "State",
+            "description": "Two-letter state code in box 15",
+            "default": ""
+          },
+          "wages": {
+            "type": "number",
+            "title": "Wages",
+            "description": "Box 16",
+            "default": 0.0
+          },
+          "tax": {
+            "type": "number",
+            "title": "Tax",
+            "description": "Box 17",
+            "default": 0.0
+          },
+          "local_wages": {
+            "type": "number",
+            "title": "Local Wages",
+            "description": "Box 18",
+            "default": 0.0
+          },
+          "local_tax": {
+            "type": "number",
+            "title": "Local Tax",
+            "description": "Box 19",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "title": "StateLine",
+        "description": "A second or later line of boxes 15 to 20 of a W-2."
+      },
       "Statement": {
         "properties": {
           "path": {
@@ -2508,6 +2544,14 @@
             "type": "string",
             "title": "Box 20 Locality Name",
             "default": ""
+          },
+          "more_states": {
+            "items": {
+              "$ref": "#/components/schemas/StateLine"
+            },
+            "type": "array",
+            "title": "More States",
+            "description": "Only if boxes 15 to 20 hold a second line, for another state or city: every line after the first"
           },
           "employer_name": {
             "type": "string",

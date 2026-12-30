@@ -66,6 +66,14 @@ class W2Data(BaseModel):
     box_20_locality_name: str = Field(default="", description="Box 20: Locality name (e.g., NYC)")
     box_15_state: str = Field(default="", description="Box 15: two-letter state code")
     employer_state: str = Field(default="", description="Box c: state of the employer's address")
+    box_16_state_wages: float = Field(default=0.0, description="Box 16: State wages")
+    other_states: List[str] = Field(
+        default_factory=list, description="States on further lines of boxes 15 to 20"
+    )
+    other_states_wages: float = Field(default=0.0, description="Box 16 of those lines")
+    other_states_tax: float = Field(
+        default=0.0, description="State and local tax withheld on those lines"
+    )
 
 
 class Form1042SData(BaseModel):
@@ -96,7 +104,26 @@ _NO_INCOME_TAX_STATES = {"AK", "FL", "NV", "NH", "SD", "TN", "TX", "WA", "WY"}
 
 
 def _w2_from_document(w: "W2Extracted") -> W2Data:
-    return W2Data(**{name: getattr(w, name) for name in W2Data.model_fields})
+    return W2Data(
+        other_states=[line.state for line in w.more_states],
+        other_states_wages=sum(line.wages for line in w.more_states),
+        other_states_tax=sum(line.tax + line.local_tax for line in w.more_states),
+        **{name: getattr(w, name) for name in W2Data.model_fields if hasattr(w, name)},
+    )
+
+
+def _ny_wages(w: W2Data) -> float:
+    """New York's share of box 1.
+
+    Employers print the whole pay on the New York line even when a second state taxes the
+    same pay again. Only when the lines together do not exceed box 1 is it a split.
+    """
+    if not _in_new_york(w.box_15_state, w.employer_state):
+        return 0.0
+    others = w.other_states_wages
+    if others and w.box_16_state_wages and w.box_16_state_wages + others <= w.box_1_wages + 1:
+        return w.box_16_state_wages
+    return w.box_1_wages
 
 
 def _1042s_from_document(f: "Form1042SExtracted") -> Form1042SData:
@@ -347,6 +374,7 @@ class IncomeAgent:
                     box_18_local_wages=w.box_18_local_wages,
                     box_20_locality_name=w.box_20_locality_name,
                     box_15_state=w.box_15_state,
+                    other_states_tax=w.other_states_tax,
                 )
                 for w in parsed_w2s
             ],
@@ -388,9 +416,7 @@ class IncomeAgent:
         current_state.income.pay_1042s_total = pay_1042s
         current_state.income.ny_pay_1042s = ny_pay_1042s
         current_state.income.ny_scholarship = ny_scholarship
-        current_state.income.ny_w2_wages = sum(
-            w.box_1_wages for w in parsed_w2s if _in_new_york(w.box_15_state, w.employer_state)
-        )
+        current_state.income.ny_w2_wages = sum(map(_ny_wages, parsed_w2s))
         current_state.income.fdap_by_type = fdap_by_type
         current_state.income.exempt_interest_total = exempt_interest
         if documents is not None and documents.w2s:
@@ -403,7 +429,8 @@ class IncomeAgent:
             )
             current_state.income.employer_address = main_job.employer_address
             current_state.income.fica_employers = _fica_employers(documents.w2s)
-        for code in sorted({w.box_15_state.strip().upper() for w in parsed_w2s} - {"", "NY"}):
+        states = {state.strip().upper() for w in parsed_w2s for state in (w.box_15_state, *w.other_states)}
+        for code in sorted(states - {"", "NY"}):
             if code not in _NO_INCOME_TAX_STATES:
                 current_state.notices.append(
                     f"Your W-2 shows wages in {code}. You may also need a {code} state return, "

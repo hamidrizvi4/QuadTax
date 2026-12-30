@@ -28,8 +28,11 @@ to crash its reader ends that program, not the server.
 
 The text of a paper leaves the server only after the filer has signed a consent that names
 the recipients ([consent.py](../src/api/consent.py)), and with made-up taxpayer, passport and
-account numbers ([masking.py](../src/intake/masking.py)). The real ones are put back here. A
-number in the answer that is not printed on the paper is dropped and asked for.
+account numbers ([masking.py](../src/intake/masking.py)). The real ones are put back here. Every
+box of a W-2, 1042-S and 1099 is then read a second time without the model, by its position
+on the page ([boxes.py](../src/intake/boxes.py)). Where the two readings differ, the page
+decides and the filer is asked to compare that box. A picture whose box titles cannot be
+read is refused.
 
 ## Compared with common practice
 

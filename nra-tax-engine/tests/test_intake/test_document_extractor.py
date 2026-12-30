@@ -51,7 +51,23 @@ GOOD_W2 = dict(
 )
 
 
-W2_TEXT = "[40,300] Form W-2 Wage and Tax Statement 2025\n[450,40] 18,000.00\n[700,60] 1116.00 261.00"
+W2_TEXT = """[540,63] 1 Wages, tips, other compensation
+[746,63] 2 Federal income tax withheld
+[540,70] 18,000.00
+[540,94] 3 Social security wages
+[746,94] 4 Social security tax withheld
+[540,100] 18,000.00
+[746,100] 1,116.00
+[540,124] 5 Medicare wages and tips
+[746,124] 6 Medicare tax withheld
+[540,130] 18,000.00
+[746,130] 261.00
+[46,334] 15 State
+[240,334] 16 State wages, tips, etc.
+[400,334] 17 State income tax
+[540,334] 18 Local wages, tips, etc.
+[700,334] 19 Local income tax
+[40,400] Form W-2 Wage and Tax Statement 2025"""
 
 
 def test_printed_title_decides_the_type_without_a_second_model_call():
@@ -105,37 +121,6 @@ def test_1042s_checks():
     good = Form1042SExtracted(income_code=16, gross_income=6000, fed_withheld=840, tax_year=2025)
     assert check_1042s(good, 2025) == []
     assert check_1042s(good.model_copy(update={"gross_income": 0}), 2025)
-
-
-PAGE_1042S = """[781,56] 16
-[368,86] 4a Exemption code
-[25,89] 3a Exemption code
-[368,93] 15
-[139,96] 00.00
-[24,98] 04
-[28,347] 12i City or town, state or province, country, ZIP or foreign postal code
-[603,350] JERSEY CITY NJ 07302
-[28,354] NEW YORK NY 10003"""
-
-
-# The second pair is what a real model once answered.
-@pytest.mark.parametrize("code, state", [("", ""), ("،", "NEW YORK")])
-def test_boxes_the_model_did_not_read_are_read_from_the_page(code, state):
-    form = Form1042SExtracted(
-        income_code=16, gross_income=6000, exemption_code=code, withholding_agent_state=state
-    )
-    assert "Box 3a" in check_1042s(Form1042SExtracted(income_code=16, gross_income=6000), 2025)[0]
-    module.fill_blank_boxes(form, PAGE_1042S)
-    assert (form.exemption_code, form.withholding_agent_state) == ("04", "NY")
-    assert check_1042s(form, 2025) == []
-
-    # What the model did read stays, and nothing is made up from an empty box.
-    read = Form1042SExtracted(exemption_code="02", withholding_agent_state="CA")
-    module.fill_blank_boxes(read, PAGE_1042S)
-    assert (read.exemption_code, read.withholding_agent_state) == ("02", "CA")
-    blank = Form1042SExtracted()
-    module.fill_blank_boxes(blank, PAGE_1042S.replace("[24,98] 04\n", ""))
-    assert blank.exemption_code == ""
 
 
 def test_masked_ssn_is_dropped_instead_of_printed():
@@ -208,36 +193,23 @@ def test_reading_stops_after_a_while(monkeypatch):
 def test_an_impossible_answer_of_the_model_is_not_used(wages):
     reader, _ = extractor(W2Extracted(**{**GOOD_W2, "box_1_wages": wages}), text=W2_TEXT)
     result = reader.read_file(b"x", "w2.pdf")
-    assert not result.w2s and result.files[0].status == "failed"
+    assert result.w2s[0].box_1_wages == 18000 and "box 1" in result.files[0].messages[0]
 
 
 def test_an_amount_that_is_not_on_the_paper_is_flagged():
     invented = W2Extracted(**{**GOOD_W2, "box_2_fed_withholding": 1500})
-    reader, _ = extractor(invented, text=W2_TEXT)
+    # The number under box 2 is smudged, so the page itself cannot settle it.
+    reader, _ = extractor(invented, text=f"{W2_TEXT}\n[746,70] 1500.0O\n[20,20] 1500.00")
     report = reader.read_file(b"x", "w2.pdf").files[0]
-    assert report.status == "check"
-    assert "$1,500.00" in report.messages[0] and "$18,000.00" not in report.messages[0]
+    assert report.status == "check" and "box 2" in report.messages[0]
 
 
-def test_a_printed_amount_the_model_left_out_is_asked_for_again():
-    paper = W2_TEXT + "\n[400,500] 640.00\n[10,520] 0042\n[10,540] 2025\n[10,560] 19990314"
-    first, second = W2Extracted(**GOOD_W2), W2Extracted(**GOOD_W2, box_17_state_income_tax=640)
-    reader, parse = extractor(None, text=paper)
-    replies = [MagicMock(choices=[MagicMock(message=MagicMock(parsed=w))]) for w in (first, second)]
-    parse.side_effect = replies
-    result = reader.read_file(b"x", "w2.pdf")
-    assert result.w2s[0].box_17_state_income_tax == 640
-    assert result.files[0].status == "ok"
-    assert "640.00" in parse.call_args.kwargs["messages"][0]["content"]
-
-
-def test_the_first_reading_counts_when_the_second_look_fails():
-    reader, parse = extractor(None, text=W2_TEXT + "\n[400,500] 640.00")
-    reply = MagicMock(choices=[MagicMock(message=MagicMock(parsed=W2Extracted(**GOOD_W2)))])
-    parse.side_effect = [reply, ModelUnavailableError()]
-    result = reader.read_file(b"x", "w2.pdf")
-    assert result.w2s[0].box_1_wages == 18000
-    assert result.files[0].status == "check" and "$640.00" in result.files[0].messages[0]
+def test_a_paper_without_readable_box_titles_is_refused_before_the_model_guesses():
+    reader, parse = extractor(W2Extracted(**GOOD_W2), text="Form W-2\n[540,70] 18,000.00\n[746,70] 900.00")
+    result = reader.read_file(b"x", "w2.jpg")
+    parse.assert_not_called()
+    assert not result.w2s and result.files[0].status == "failed"
+    assert "sharper picture" in result.files[0].messages[0]
 
 
 def test_a_busy_provider_is_not_blamed_on_the_paper():
@@ -245,13 +217,6 @@ def test_a_busy_provider_is_not_blamed_on_the_paper():
     parse.side_effect = ModelUnavailableError()
     with pytest.raises(ModelUnavailableError):
         reader.read_file(b"x", "w2.pdf")
-
-
-def test_an_amount_left_out_twice_is_shown_to_the_filer():
-    reader, parse = extractor(W2Extracted(**GOOD_W2), text=W2_TEXT + "\n[400,500] 640.00")
-    report = reader.read_file(b"x", "w2.pdf").files[0]
-    assert parse.call_count == 2
-    assert report.status == "check" and "$640.00" in report.messages[0]
 
 
 @pytest.mark.parametrize(

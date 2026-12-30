@@ -47,6 +47,7 @@ class W2Entry:
     box_18_local_wages: float = 0.0
     box_20_locality_name: str = ""
     box_15_state: str = ""  # blank is treated as NY (the only state we file)
+    other_states_tax: float = 0.0  # on further state lines: a federal deduction, no NY credit
 
 
 @dataclass(frozen=True)
@@ -125,7 +126,7 @@ def reconcile(
         report.federal_w2 += _d(w.box_2_fed_withholding)
         report.ss_withheld_w2 += _d(w.box_4_ss_withheld)
         report.medicare_withheld_w2 += _d(w.box_6_medicare_withheld)
-        report.state_income_tax_w2 += _d(w.box_17_state_income_tax)
+        report.state_income_tax_w2 += _d(w.box_17_state_income_tax) + _d(w.other_states_tax)
         report.local_income_tax_w2 += _d(w.box_19_local_income_tax)
         if w.box_15_state.strip().upper() in {"", "NY"}:
             report.ny_income_tax_w2 += _d(w.box_17_state_income_tax)

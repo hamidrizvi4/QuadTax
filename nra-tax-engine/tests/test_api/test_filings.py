@@ -103,7 +103,8 @@ def test_nothing_readable_is_on_the_disk(root):
     assert names == {"federal.sealed", "fica_843.sealed", "ny.sealed", "summary.sealed", "audit.sealed"}
     for path in files:
         data = path.read_bytes().lower()
-        for readable in (b"%pdf", b"sharma", b"priya", b"234567891", b"234-56-7891", b"refund"):
+        # "%pdf" alone is in a megabyte of random bytes once in 500 runs.
+        for readable in (b"%pdf-1.", b"sharma", b"priya", b"234567891", b"234-56-7891", b"refund"):
             assert readable not in data, path
     folder = root / client.account / filing_id
     assert folder.stat().st_mode & 0o777 == 0o700

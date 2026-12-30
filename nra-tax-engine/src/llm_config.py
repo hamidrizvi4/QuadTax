@@ -43,7 +43,8 @@ class ModelClient:
             return asyncio.run(self._parse(request))
         except (APIError, TimeoutError) as exc:
             status = getattr(exc, "status_code", "")
-            logger.error("The model did not answer: %s %s", type(exc).__name__, status)
+            why = "the key is wrong or its credit is used up" if status in (401, 402, 403) else ""
+            logger.error("The model did not answer: %s %s %s", type(exc).__name__, status, why)
             raise ModelUnavailableError("The model did not answer.") from exc
         finally:
             self._seconds_left -= time.monotonic() - start

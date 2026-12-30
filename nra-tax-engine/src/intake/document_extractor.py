@@ -8,8 +8,9 @@ The filer drops files in without sorting them. For each one we:
        call when there is none;
     3. replace the identity numbers by made-up ones (:mod:`masking`) and ask the model to
        *transcribe* that document's fields into a strict schema;
-    4. put the real numbers back, and check that every amount it returns is printed on
-       the page, and that it left no printed amount out.
+    4. put the real numbers back, and compare every amount and code with a second reading
+       of the page that uses no model (:mod:`boxes`). A paper whose box titles cannot be
+       read is refused: the model would have to guess.
 
 Only text goes to the model. With ``QUADTAX_SEND_IMAGES=true`` the page images are
 sent to a vision model instead, and all of this but the transcription is skipped.
@@ -25,6 +26,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from typing import Annotated, Any, List, Literal, Optional, Sequence, Tuple
 
 from pydantic import AfterValidator, BaseModel, Field
@@ -32,7 +34,7 @@ from pydantic import AfterValidator, BaseModel, Field
 from src.agents._llm_safety import safe_parse
 from src.database.countries import from_irs_code, to_iso2
 from src.functions.travel_days import days_in_year, stays_from_events
-from src.intake import local_ocr
+from src.intake import boxes, local_ocr
 from src.intake.mrz import parse_mrz
 from src.intake.ocr_parser import DocumentParser, ParsedDocument, UnreadableDocumentError
 from src.llm_config import (
@@ -64,6 +66,16 @@ _MAX_WORKERS = 8
 # ---------------------------------------------------------------------------
 
 
+class StateLine(BaseModel):
+    """A second or later line of boxes 15 to 20 of a W-2."""
+
+    state: str = Field(default="", description="Two-letter state code in box 15")
+    wages: float = Field(default=0.0, description="Box 16")
+    tax: float = Field(default=0.0, description="Box 17")
+    local_wages: float = Field(default=0.0, description="Box 18")
+    local_tax: float = Field(default=0.0, description="Box 19")
+
+
 class W2Extracted(BaseModel):
     box_1_wages: float = 0.0
     box_2_fed_withholding: float = 0.0
@@ -77,6 +89,11 @@ class W2Extracted(BaseModel):
     box_18_local_wages: float = 0.0
     box_19_local_income_tax: float = 0.0
     box_20_locality_name: str = ""
+    more_states: List[StateLine] = Field(
+        default_factory=list,
+        description="Only if boxes 15 to 20 hold a second line, for another state or city: "
+        "every line after the first",
+    )
     employer_name: str = Field(default="", description="Employer name from box c")
     employer_ein: str = Field(default="", description="Employer EIN from box b")
     employer_address: str = Field(
@@ -122,12 +139,25 @@ class Form1042SExtracted(BaseModel):
 
 class Form1099Extracted(BaseModel):
     form_kind: str = Field(default="", description="INT, DIV, B, MISC, NEC, G, R, K or other")
-    gross_amount: float = Field(
+    gross_amount: float = 0.0
+    fed_withholding: float = Field(default=0.0, description="Box 4")
+    payer_name: str = ""
+    tax_year: int = 0
+
+
+class _Form1099Printed(BaseModel):
+    """What the model copies; adding up is our part."""
+
+    form_kind: str = Field(default="", description="INT, DIV, B, MISC, NEC, G, R, K or other")
+    main_amount: float = Field(
         default=0.0,
         description=(
-            "1099-INT: box 1. 1099-DIV: box 1a plus box 2a. 1099-B: proceeds. "
+            "1099-INT: box 1. 1099-DIV: box 1a, total ordinary dividends. 1099-B: proceeds. "
             "1099-MISC/NEC: the income boxes added up."
         ),
+    )
+    capital_gains: float = Field(
+        default=0.0, description="1099-DIV only: box 2a, total capital gain distributions"
     )
     fed_withholding: float = Field(default=0.0, description="Box 4")
     payer_name: str = ""
@@ -265,7 +295,7 @@ _PROMPTS = {
         "The document is a Form 1042-S. Box 13b holds the recipient's two-letter IRS "
         "country code; copy it as printed.",
     ),
-    "1099": (Form1099Extracted, "The document is a Form 1099."),
+    "1099": (_Form1099Printed, "The document is a Form 1099."),
     "i94": (
         I94Extracted,
         "The document is a US CBP I-94 record and/or I-94 travel history. List every "
@@ -296,12 +326,18 @@ _KEYWORDS: Sequence[Tuple[DocType, str]] = (
 # Pages that hold the data, counted from the one with the title. Others: two.
 _DATA_PAGES = {"i94": 6, "school": 1}
 
+_LATEST_ENTRY_ONLY = (
+    "This is only your latest entry. Your I-94 travel history shows all trips, so upload it too "
+    "if you travelled in the last three years."
+)
+_BLURRED = (
+    "The small print on this picture cannot be read, so we cannot tell which number belongs in "
+    "which box. Please upload the PDF, or take a closer and sharper picture in good light."
+)
+
 # Page images are large and reading them uses every core, so two files at a time.
 _OPEN_FILES = threading.BoundedSemaphore(2)
 _READING_SECONDS = 30  # then go on with the pages read so far
-
-# Forms whose printed amounts are compared with the model's answer, both ways.
-_AMOUNT_FORMS = ("w2", "1042s")
 
 _RESULT_FIELD = {
     "w2": "w2s", "1042s": "form_1042s", "1099": "form_1099s",
@@ -350,7 +386,8 @@ def unprinted_amounts(data: BaseModel, text: str) -> List[str]:
     printed = set(local_ocr.amounts(text))
     missing = [
         _money(value)
-        for value in data.model_dump().values()
+        for part in (data, *getattr(data, "more_states", []))
+        for value in part.model_dump().values()
         if isinstance(value, float) and value and value not in printed
     ]
     if not missing:
@@ -358,24 +395,73 @@ def unprinted_amounts(data: BaseModel, text: str) -> List[str]:
     return [f"We could not find {' and '.join(missing)} on this paper. Please check the amounts."]
 
 
-def unused_amounts(data: BaseModel, text: str) -> List[float]:
-    """Amounts printed on a line of their own that the model left out."""
-    used = set()
-    for value in data.model_dump().values():
-        digits = re.sub(r"\D", "", value) if isinstance(value, str) else value
-        used.add(float(digits or 0))
-    unused = []
-    # Without cents, at most six digits: longer ones are dates and account numbers.
-    alone = r"\] \$?([1-9][\d,]*\.\d\d|[1-9]\d{2,5}|[1-9]\d{0,2}(?:,\d{3})+)$"
-    for number in re.findall(alone, text, re.MULTILINE):
-        value = float(number.replace(",", ""))
-        if value not in used and value not in unused:
-            unused.append(value)
-    return unused
-
-
 def _money(value: float) -> str:
     return f"${value:,.2f}"
+
+
+def use_printed_period(data: SchoolExtracted, text: str) -> None:
+    """An I-20 shows the start of classes next to the start of the program. Only the program
+    has a range of dates."""
+    day = r"(\d{2} [A-Z]{3,9} \d{4})"
+    ranges = set(re.findall(rf"{day} ?[-–] ?{day}", text))
+    if len(ranges) == 1:
+        try:
+            first, last = (datetime.strptime(d, "%d %B %Y").date() for d in ranges.pop())
+        except ValueError:
+            return
+        data.program_start_date, data.program_end_date = first.isoformat(), last.isoformat()
+
+
+def unprinted_names(data: BaseModel, text: str) -> List[str]:
+    """Names of the filer that are not on the page letter for letter."""
+    printed = re.sub(r"[^A-Z]", "", text.upper())
+    for field in ("employee_name", "recipient_name", "last_name", "first_name"):
+        for word in re.findall(r"[A-Z]+", getattr(data, field, "").upper()):
+            if word not in printed:
+                return ["We were not sure about the name on this paper. Please compare it."]
+    return []
+
+
+def check_trips(data: I94Extracted, text: str) -> List[str]:
+    """Compare the trips with the table itself: each date and the kind printed closest to it."""
+    printed = []
+    for page in re.split(r"^--- page \d+ ---$", text, flags=re.MULTILINE):
+        lines = re.findall(r"^\[(\d+),(\d+)\] (.*)$", page, re.MULTILINE)
+        for _, y, line in lines:
+            day = re.search(r"\b\d{4}-\d\d-\d\d\b", line)
+            kinds = [
+                (abs(int(y2) - int(y)), kind[0].lower())
+                for _, y2, other in lines
+                if (kind := re.search(r"arrival|departure", other, re.IGNORECASE))
+            ]
+            if day and kinds and min(kinds)[0] <= 10:
+                printed.append(TravelEvent(date=day[0], kind=min(kinds)[1]))
+    read = {(event.date, event.kind.lower()) for event in data.travel_events}
+    table = {(event.date, event.kind) for event in printed}
+    if not table or table == read:
+        return []
+    if table - read:
+        data.travel_events = printed
+    return ["We were not sure about every trip on this list. Please compare them with your paper."]
+
+
+def put_new_york_first(w: W2Extracted) -> None:
+    """With several state lines, the one for the state we file for becomes the main one."""
+    w.more_states = [line for line in w.more_states if line.state.strip() or line.wages or line.tax]
+    for line in w.more_states:
+        line.state = _state_code(line.state)
+    if w.box_15_state.strip().upper() == "NY":
+        return
+    for line in w.more_states:
+        if line.state == "NY":
+            before = StateLine(
+                state=w.box_15_state, wages=w.box_16_state_wages, tax=w.box_17_state_income_tax,
+                local_wages=w.box_18_local_wages, local_tax=w.box_19_local_income_tax,
+            )
+            w.box_15_state, w.box_16_state_wages, w.box_17_state_income_tax = "NY", line.wages, line.tax
+            w.box_18_local_wages, w.box_19_local_income_tax = line.local_wages, line.local_tax
+            w.more_states[w.more_states.index(line)] = before
+            return
 
 
 def check_w2(w: W2Extracted, tax_year: int) -> List[str]:
@@ -397,36 +483,6 @@ def check_w2(w: W2Extracted, tax_year: int) -> List[str]:
     if w.tax_year and w.tax_year != tax_year:
         notes.append(f"This W-2 is for {w.tax_year}, not {tax_year}.")
     return notes
-
-
-def _printed_under(text: str, label: str, value: str) -> str:
-    """The nearest line below ``label``, in its column, that matches ``value``."""
-    lines = [
-        (int(x), int(y), line)
-        for x, y, line in re.findall(r"^\[(\d+),(\d+)\] (.*)$", text, re.MULTILINE)
-    ]
-    for left, top, line in lines:
-        if re.match(label, line):
-            below = [
-                (y - top, found.group())
-                for x, y, other in lines
-                if 0 < y - top <= 25 and abs(x - left) <= 40 and (found := re.search(value, other))
-            ]
-            return min(below)[1] if below else ""
-    return ""
-
-
-def fill_blank_boxes(f: Form1042SExtracted, text: str) -> None:
-    """Read two boxes from the page when the model gave no usable answer for them.
-
-    Both change the tax: the code says why nothing was withheld, and income from an unknown
-    state counts as New York's.
-    """
-    if not re.search(r"\d", f.exemption_code):
-        f.exemption_code = _printed_under(text, r"3a\b", r"^\d{2}$")
-    if not _state_code(f.withholding_agent_state):
-        place = _printed_under(text, r"12[i1lI]\b", r"\b[A-Z]{2},? +\d{5}\b")
-        f.withholding_agent_state = place[:2]
 
 
 def check_1042s(f: Form1042SExtracted, tax_year: int) -> List[str]:
@@ -510,32 +566,10 @@ class DocumentExtractor:
         )
         return result.doc_type
 
-    def _extract(self, doc: ParsedDocument, doc_type: str):
-        """Transcribe; when printed amounts are missing from the answer, ask once more."""
-        data = self._transcribe(doc, doc_type)
-        if doc_type not in _AMOUNT_FORMS or send_images():
-            return data
-        missing = unused_amounts(data, doc.text)
-        if missing:
-            listed = ", ".join(f"{m:.2f}" for m in missing)
-            try:
-                again = self._transcribe(
-                    doc, doc_type,
-                    f"A first reading left out these printed numbers: {listed}. Put each one in "
-                    "its field if the schema has a field for it.",
-                )
-            except Exception:  # noqa: BLE001
-                # The first reading still stands, and the filer is told what it left out.
-                logger.warning("The second look at one %s failed", doc_type)
-                return data
-            if len(unused_amounts(again, doc.text)) < len(missing):
-                return again
-        return data
-
-    def _transcribe(self, doc: ParsedDocument, doc_type: str, hint: str = ""):
+    def _transcribe(self, doc: ParsedDocument, doc_type: str):
         schema, instructions = _PROMPTS[doc_type]
         answer = self._call(
-            schema, f"{_COMMON}\n\n{instructions} {hint}", doc, detail="high",
+            schema, f"{_COMMON}\n\n{instructions}", doc, detail="high",
             max_pages=_DATA_PAGES.get(doc_type, 2),
         )
         return answer if send_images() else doc.masked.restore(answer)
@@ -549,6 +583,7 @@ class DocumentExtractor:
             data.employee_ssn_or_itin = nine_digits(data.employee_ssn_or_itin)
             data.employer_ein = nine_digits(data.employer_ein)
             data.employer_state = _state_code(data.employer_state)
+            put_new_york_first(data)
             data.employee_address, data.employee_apt = split_unit(
                 data.employee_address, data.employee_apt, data.employee_city
             )
@@ -571,10 +606,7 @@ class DocumentExtractor:
             data.days_minus_1 = days_in_year(stays, tax_year - 1)
             data.days_minus_2 = days_in_year(stays, tax_year - 2)
             if not data.travel_events:
-                return [
-                    "This is only your latest entry. Your I-94 travel history shows all "
-                    "trips, so upload it too if you travelled in the last three years."
-                ]
+                return [_LATEST_ENTRY_ONLY]
             return []
         if doc_type == "passport":
             verified = parse_mrz(data.mrz_line_1, data.mrz_line_2)
@@ -626,23 +658,33 @@ class DocumentExtractor:
                 report.status = "ignored"
                 report.messages = ["This document is not needed for a nonresident return."]
                 return result
-            data = self._extract(doc, report.doc_type)
+            checked = report.doc_type in boxes.BOXES and not send_images()
+            if checked and boxes.unreadable(doc.text, report.doc_type):
+                raise UnreadableDocumentError(_BLURRED)
+            data = self._transcribe(doc, report.doc_type)
             if report.doc_type == "i94" and not re.search("history", doc.text, re.I):
                 # A "most recent I-94" page has one entry, not the full list of trips.
                 if data.travel_events and not data.latest_entry_date:
                     data.latest_entry_date = data.travel_events[0].date
                 data.travel_events = []
-            if report.doc_type == "1042s" and not send_images():
-                fill_blank_boxes(data, doc.text)
-            report.messages = self._finish(report.doc_type, data, tax_year)
-            if report.doc_type in _AMOUNT_FORMS and not send_images():
-                report.messages += unprinted_amounts(data, doc.text)
-                unused = unused_amounts(data, doc.text)
-                if unused:
-                    report.messages.append(
-                        f"We did not use {' and '.join(map(_money, unused[:5]))} from this paper. "
-                        "Please check that the amounts below are complete."
-                    )
+            notes: List[str] = []
+            if checked:
+                notes = boxes.settle(data, doc.text, report.doc_type)
+                notes += unprinted_amounts(data, doc.text)
+            elif report.doc_type == "i94" and data.travel_events and not send_images():
+                notes = check_trips(data, doc.text)
+            if isinstance(data, SchoolExtracted):
+                use_printed_period(data, doc.text)
+            if doc.text and not send_images() and report.doc_type in ("w2", "1042s", "school"):
+                notes += unprinted_names(data, doc.text)
+            if isinstance(data, _Form1099Printed):
+                kind = re.search(r"1099-(INT|DIV|B|MISC|NEC|G|K|R)\b", doc.text)
+                data.form_kind = kind[1] if kind else data.form_kind
+                data = Form1099Extracted(
+                    gross_amount=round(data.main_amount + data.capital_gains, 2),
+                    **data.model_dump(exclude={"main_amount", "capital_gains"}),
+                )
+            report.messages = self._finish(report.doc_type, data, tax_year) + notes
             report.status = "check" if report.messages else "ok"
             if report.doc_type in _RESULT_FIELD:
                 getattr(result, _RESULT_FIELD[report.doc_type]).append(data)
@@ -701,8 +743,9 @@ def merge_results(parts: Sequence[OcrResult], tax_year: int = 2025) -> OcrResult
         notes = DocumentExtractor._finish("i94", result.i94, tax_year)
         if not notes:  # a travel history is present, so no file needs that hint
             for report in result.files:
-                if report.doc_type == "i94" and report.status == "check":
-                    report.status, report.messages = "ok", []
+                if report.doc_type == "i94" and _LATEST_ENTRY_ONLY in report.messages:
+                    report.messages.remove(_LATEST_ENTRY_ONLY)
+                    report.status = "check" if report.messages else "ok"
     return result
 
 

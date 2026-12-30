@@ -33,7 +33,7 @@ process supervisor or shell sources it before `uvicorn`/`gunicorn` starts).
 | `OPENAI_BASE_URL` | Optional | Routes OpenAI-SDK calls through an alternate OpenAI-API-compatible provider (e.g. OpenRouter) instead of `api.openai.com`. Read in `src/llm_config.py`. | Unset = default OpenAI endpoint. With OpenRouter, every request demands hosts with zero data retention. |
 | `OPENAI_PRIMARY_MODEL` / `OPENAI_SECONDARY_MODEL` | Optional | Override the `gpt-4o-2024-08-06` / `gpt-4o-mini` model pair used for structured-output calls (`src/llm_config.py`). Note: when pointing at OpenRouter, ids must be vendor-prefixed (e.g. `openai/gpt-4o`). | Defaults hardcoded in `llm_config.py`. |
 | `OPENAI_FALLBACK_MODELS` | Optional, OpenRouter only | Comma-separated models to try, in order, when the primary one is busy or down. One filing makes 5 to 7 requests. Free models do not work here: their hosts may keep what they receive, so the engine refuses them. | Unset = when the primary one is busy, the filer is asked to try again in a minute. |
-| `QUADTAX_SEND_IMAGES` | Optional (default `false`) | By default pages are read on this server (`src/intake/local_ocr.py`, instant for digital PDFs, 1 to 3 seconds for a scan or photo) and only text goes to the model. `true` sends page images to a vision model instead and skips the check that every amount is printed on the paper. | N/A |
+| `QUADTAX_SEND_IMAGES` | Optional (default `false`) | By default pages are read on this server (`src/intake/local_ocr.py`, instant for digital PDFs, 1 to 3 seconds for a scan or photo) and only text goes to the model. `true` sends page images to a vision model instead and skips the second reading, which compares every box with its position on the page (`src/intake/boxes.py`). | N/A |
 | `QUADTAX_DUAL_EXTRACT` | Optional | Set to `true` to enable a second-model cross-check of numeric OCR fields; a mismatch routes the filing into the human-review gate instead of silently trusting one extraction. See `src/agents/_llm_safety.py`. | Unset = single-extraction path only. |
 | `QUADTAX_CORS_ORIGINS` | Optional (default: `http://localhost:3000,http://127.0.0.1:3000`) | Comma-separated list of allowed CORS origins, read in `src/api/main.py`. **Must be pinned to your real frontend origin(s) in production** — the localhost defaults are dev-only and won't match a deployed frontend. | N/A — CORS just rejects browser requests from unlisted origins; it doesn't fail closed at startup. |
 | `QUADTAX_AUDIT_DIR` | Optional | Folder for the encrypted decision log of each filing. See §4. | Unset = nothing is written. |
@@ -207,6 +207,8 @@ process, with the number held back in between. To set it up:
 1. In Slack: *Apps → Incoming Webhooks → Add*. In Discord: *Channel settings →
    Integrations → Webhooks*. Copy the address and treat it like a password.
 2. Set it for the engine and for the website, then run `python -m src.cli test-alert`.
+   "The key is wrong or its credit is used up" means that no paper can be read until you add
+   credit at the provider or raise the spending limit of the key.
 3. Let an outside monitor (UptimeRobot, Better Stack or similar) call
    `https://your-site/api/health` every few minutes. It answers 503 when the engine is
    down or cannot store returns. Alerts cannot tell you that: a dead server sends nothing.
