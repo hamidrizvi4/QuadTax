@@ -32,7 +32,7 @@ plain Python that gives the same answer every time and can be checked by hand.
 # Engine on :8000
 cd nra-tax-engine
 python3.11 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install --require-hashes -r requirements.lock
 cp .env.example .env         # set QUADTAX_API_KEY and an OpenRouter key
 set -a; source .env; set +a
 uvicorn src.api.main:app --port 8000

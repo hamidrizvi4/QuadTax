@@ -12,17 +12,12 @@ yet. For what the engine actually does today, see [operations.md](operations.md)
 ```dockerfile
 FROM python:3.11-slim
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    && rm -rf /var/lib/apt/lists/*
-
 # Create app directory
 WORKDIR /app
 
-# Copy requirements and install
-COPY nra-tax-engine/pyproject.toml .
-RUN pip install --no-cache-dir -e .
+# Install the tested packages, checked against their checksums
+COPY nra-tax-engine/requirements.lock .
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 
 # Copy source code
 COPY nra-tax-engine/ .
@@ -36,7 +31,7 @@ EXPOSE 8000
 
 # Healthcheck
 HEALTHCHECK --interval=30s --timeout=3s \
-  CMD curl -f http://localhost:8000/api/v1/healthz || exit 1
+  CMD ["python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/v1/healthz')"]
 
 # Start command
 CMD ["uvicorn", "src.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
@@ -257,21 +252,9 @@ MaxRetentionMonth=3
 
 ## 7. Backup & Disaster Recovery
 
-### Audit Log Backup (Daily)
-```bash
-#!/bin/bash
-BACKUP_DIR="/backups/quadtax/$(date +%Y-%m-%d)"
-mkdir -p "$BACKUP_DIR"
-
-# Backup audit logs
-cp -r /var/log/quadtax/audit* "$BACKUP_DIR/"
-
-# Backup configuration
-cp /app/nra-tax-engine/.env.example "$BACKUP_DIR/config.backup"
-
-# Upload to S3
-aws s3 sync "$BACKUP_DIR" s3://quadtax-backups/prod/$(date +%Y-%m-%d)/
-```
+Nothing needs a backup. The code is in git, the settings are in your secret store, and
+returns live for 24 hours. Do not back up `QUADTAX_FILINGS_DIR` or `QUADTAX_AUDIT_DIR`:
+copies would outlive the filer's request to delete them.
 
 ## 8. Security Hardening Checklist
 
@@ -289,6 +272,6 @@ aws s3 sync "$BACKUP_DIR" s3://quadtax-backups/prod/$(date +%Y-%m-%d)/
 - [ ] Security headers enforced (X-Frame-Options, etc.)
 
 ### Data Protection
-- [ ] PII never written to disk (only in-memory processing)
+- [ ] `QUADTAX_FILINGS_DIR` on an encrypted volume (finished returns stay there for 24 hours)
 - [ ] TLS 1.3 enforced for all external connections
 - [ ] Secrets injected at runtime, never in image layers

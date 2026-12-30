@@ -29,7 +29,7 @@ Running it in production: [docs/operations.md](docs/operations.md).
 
 ```bash
 python3.11 -m venv .venv && source .venv/bin/activate
-pip install -e ".[dev]"
+pip install --require-hashes -r requirements.lock
 cp .env.example .env        # set QUADTAX_API_KEY and OPENAI_API_KEY
 set -a; source .env; set +a
 uvicorn src.api.main:app --port 8000
@@ -43,6 +43,6 @@ The server refuses to start without `QUADTAX_API_KEY`.
 pytest
 ```
 
-`tests/test_returns` files five complete returns and compares them line by line
+`tests/test_returns` files eight complete returns and compares them line by line
 with hand-computed values, then reads the numbers back from the finished PDFs.
 Start there when a rule or a form changes.

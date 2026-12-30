@@ -23,16 +23,17 @@ process supervisor or shell sources it before `uvicorn`/`gunicorn` starts).
 | Variable | Required? | Purpose | Fail-closed behavior when missing/placeholder |
 |---|---|---|---|
 | `QUADTAX_API_KEY` | **Required in production** | Bearer token protecting every data endpoint (`/api/v1/ocr`, `/draft`, `/submit`, `/filings/…`). Checked in `src/api/auth.py::require_api_key`. | If unset, the server **refuses to start**. If it becomes unset later, **or is still equal to the literal `.env.example` placeholder value `change-me-to-a-long-random-secret`**, every authenticated request gets **HTTP 503** ("Service unavailable: authentication not configured"), not a 401. This is deliberate fail-closed behavior — a system handling SSN/ITIN PII must never run reachable-but-unauthenticated because someone forgot to change the example value. |
-| `OPENAI_API_KEY` | Required for OCR/LLM-classification features only | Reads uploaded documents (`src/intake/document_extractor.py`). Computing the return never uses it. Read directly by the `openai` SDK inside `src/llm_config.py::get_openai_client()`. | Not fail-closed at the API-auth layer — the server starts, and `/draft` and `/submit` work. `GET /api/v1/healthz` reports `llm_api_key_configured: false` so you can see the gap without triggering a live LLM call. If unset, `/ocr` fails. |
-| `OPENAI_BASE_URL` | Optional | Routes OpenAI-SDK calls (OCR + classification) through an alternate OpenAI-API-compatible provider (e.g. OpenRouter) instead of `api.openai.com`. Read in `src/llm_config.py`. | Unset = default OpenAI endpoint. With OpenRouter, every request demands hosts with zero data retention. |
+| `OPENAI_API_KEY` | Required for reading documents only | Reads uploaded documents (`src/intake/document_extractor.py`). Computing the return never uses it. Read directly by the `openai` SDK inside `src/llm_config.py`. | Not fail-closed at the API-auth layer — the server starts, and `/draft` and `/submit` work. `GET /api/v1/healthz` reports `llm_api_key_configured: false` so you can see the gap without triggering a live LLM call. If unset, every upload is reported as unreadable. |
+| `OPENAI_BASE_URL` | Optional | Routes OpenAI-SDK calls through an alternate OpenAI-API-compatible provider (e.g. OpenRouter) instead of `api.openai.com`. Read in `src/llm_config.py`. | Unset = default OpenAI endpoint. With OpenRouter, every request demands hosts with zero data retention. |
 | `OPENAI_PRIMARY_MODEL` / `OPENAI_SECONDARY_MODEL` | Optional | Override the `gpt-4o-2024-08-06` / `gpt-4o-mini` model pair used for structured-output calls (`src/llm_config.py`). Note: when pointing at OpenRouter, ids must be vendor-prefixed (e.g. `openai/gpt-4o`). | Defaults hardcoded in `llm_config.py`. |
-| `OPENAI_FALLBACK_MODELS` | Optional, OpenRouter only | Comma-separated models to try, in order, when the primary one is busy or down. Set it before real filers arrive if the primary is a free model: OpenRouter limits those to 20 requests a minute and a daily number, and one filing makes 5 to 7. | Unset = the upload fails with "We could not read this file". |
+| `OPENAI_FALLBACK_MODELS` | Optional, OpenRouter only | Comma-separated models to try, in order, when the primary one is busy or down. Set it before real filers arrive if the primary is a free model: OpenRouter limits those to 20 requests a minute and a daily number, and one filing makes 5 to 7. | Unset = when the primary one is busy, the filer is asked to try again in a minute. |
 | `QUADTAX_SEND_IMAGES` | Optional (default `false`) | By default pages are read on this server (`src/intake/local_ocr.py`, instant for digital PDFs, 1 to 3 seconds for a scan or photo) and only text goes to the model. `true` sends page images to a vision model instead and skips the check that every amount is printed on the paper. | N/A |
 | `QUADTAX_DUAL_EXTRACT` | Optional | Set to `true` to enable a second-model cross-check of numeric OCR fields; a mismatch routes the filing into the human-review gate instead of silently trusting one extraction. See `src/agents/_llm_safety.py`. | Unset = single-extraction path only. |
 | `QUADTAX_CORS_ORIGINS` | Optional (default: `http://localhost:3000,http://127.0.0.1:3000`) | Comma-separated list of allowed CORS origins, read in `src/api/main.py`. **Must be pinned to your real frontend origin(s) in production** — the localhost defaults are dev-only and won't match a deployed frontend. | N/A — CORS just rejects browser requests from unlisted origins; it doesn't fail closed at startup. |
 | `QUADTAX_AUDIT_DIR` | Optional | Directory root for persisted JSONL audit trails. See §4 below. | Unset = audit entries stay in-memory on `state.audit_trail` only, nothing written to disk. |
 | `QUADTAX_FILINGS_DIR` | Optional (default `outputs`) | Where generated returns are written, one directory per filing. Put it on an encrypted volume; share it between machines if you run more than one. | N/A |
 | `QUADTAX_RETENTION_HOURS` | Optional (default `24`) | Returns older than this are deleted hourly and can no longer be downloaded. | N/A |
+| `QUADTAX_TRUSTED_PROXIES` | Optional (default `1`) | How many of your own proxies add an address to `X-Forwarded-For`. Rate limits count per visitor, and the engine reads the visitor's address that many places from the end of that header; what stands before it can be made up. See §6. | Too low: all visitors share one limit. Too high: visitors can dodge the limit. |
 | `QUADTAX_RATE_LIMIT_STORAGE` | Optional (default `memory://`) | Where rate-limit counters live. In memory, every worker counts separately; use `redis://…` to count together (needs `pip install redis`). | N/A |
 
 **Fail-closed summary:** the only variable this API actively fails closed on
@@ -85,14 +86,13 @@ body tells you which.
   server-side (as a non-`NEXT_PUBLIC_` env var). Confirm this convention
   is preserved in any new client route before shipping it.
 - **`OPENAI_API_KEY`** can spend money, also with a free primary model: set a limit at the provider.
-  `/ocr` is limited to 60 requests a minute per visitor (`src/api/rate_limit.py`).
+  `/ocr` is limited to 60 requests a minute per visitor and 600 for everyone together
+  (`src/api/rate_limit.py`).
 - **The audit trail can contain sensitive filing data.** `QUADTAX_AUDIT_DIR`
-  (§4) writes JSONL to disk with SSN/ITIN/bank-detail fields redacted but
-  other filing details (income amounts, treaty articles, names) present in
-  plaintext previews. Restrict filesystem permissions on that directory the
-  same way you would any directory holding tax PII, and include it in your
-  backup/retention and access-control planning, not just your deploy
-  scripts.
+  (§4) writes JSONL to disk without identity and bank details, but with income
+  amounts and treaty articles. The engine makes its folders and files readable only
+  by its own user. Do not copy them into backups that outlive the filing:
+  `DELETE /filings/{id}` and the 24-hour limit cannot reach those.
 
 ---
 
@@ -107,11 +107,22 @@ Development uses `uvicorn --reload`, which is single-process and
 unsuitable for production. For production, run without `--reload` and with
 multiple workers:
 
+Install exactly the packages that were tested. The lock file holds their versions and
+checksums; the command that renews it after a change in `pyproject.toml` is in its
+first lines.
+
+```bash
+pip install --require-hashes -r requirements.lock
+```
+
+Only the Next.js server talks to the engine, so do not expose port 8000 to the
+internet. Use `127.0.0.1` when both run on one machine, else a private network.
+
 **Option A — uvicorn with multiple worker processes:**
 ```bash
 cd nra-tax-engine
 uvicorn src.api.main:app \
-  --host 0.0.0.0 \
+  --host 127.0.0.1 \
   --port 8000 \
   --workers 4
 ```
@@ -124,7 +135,7 @@ pip install gunicorn   # not currently in pyproject.toml — add it before using
 gunicorn src.api.main:app \
   --workers 4 \
   --worker-class uvicorn.workers.UvicornWorker \
-  --bind 0.0.0.0:8000 \
+  --bind 127.0.0.1:8000 \
   --access-logfile - \
   --error-logfile -
 ```
@@ -133,6 +144,10 @@ Run **one worker per CPU core**. Filling PDFs is pure CPU work, so each worker
 process renders one filing at a time (about 0.8 s) and more threads do not help.
 Workers share nothing except `QUADTAX_FILINGS_DIR`; rate-limit counters are per
 worker unless `QUADTAX_RATE_LIMIT_STORAGE` points at Redis.
+
+**Memory.** Each worker reads up to 30 uploads at once and opens two files at a time,
+each in a separate program. A normal paper needs 50 to 200 MB for a moment, the largest
+picture allowed (60 megapixels) about 700 MB. Plan 2 GB per worker.
 
 Run under a process supervisor (systemd unit, Docker `restart: unless-stopped`,
 or your platform's process manager) so a crashed worker is restarted
@@ -146,7 +161,7 @@ After=network.target
 [Service]
 WorkingDirectory=/opt/quadtax/nra-tax-engine
 EnvironmentFile=/opt/quadtax/nra-tax-engine/.env
-ExecStart=/opt/quadtax/nra-tax-engine/.venv/bin/uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --workers 4
+ExecStart=/opt/quadtax/nra-tax-engine/.venv/bin/uvicorn src.api.main:app --host 127.0.0.1 --port 8000 --workers 4
 Restart=on-failure
 RestartSec=5
 
@@ -174,22 +189,22 @@ distinct from ordinary application logs:
   the request).
 - `POST /api/v1/submit` gives every filing its own id, so each filing has its own
   audit file, and `DELETE /api/v1/filings/{id}` erases it with the forms.
-- **PII redaction:** fields like SSN, ITIN, passport number, and bank/routing
-  numbers are replaced with `"[REDACTED]"` in the human-readable preview
-  before it's written (`_PII_KEYS` in `audit.py`), though the full values
+- **PII redaction:** the whole identity section (names, addresses, birth date, SSN,
+  ITIN, passport) and bank details are replaced with `"[REDACTED]"` in the
+  human-readable preview before it's written (`audit.py`), though the full values
   are still hashed (SHA-256, truncated) for tamper-detection. Treat
-  `audit.jsonl` files as sensitive regardless — other filing details are
-  not redacted.
+  `audit.jsonl` files as sensitive regardless — amounts are not redacted.
 - **This module does not rotate or cap file size itself** — it only appends.
   If you set `QUADTAX_AUDIT_DIR` in production, put it under your platform's
   log rotation (`logrotate` on a VM, your log-shipping sidecar's rotation
   policy in a container platform, etc.) or point it at a volume you monitor
   for growth. There is no built-in cap.
-- **Ordinary application logs** (the `logging` module calls scattered through
-  `src/`, e.g. the `logger.critical`/`logger.exception` calls in
-  `auth.py`/`main.py`) go to stdout/stderr by default under uvicorn/gunicorn
-  — route those through your platform's standard log collection rather than
-  a file this app manages.
+- **Ordinary application logs** go to stdout/stderr by default under
+  uvicorn/gunicorn — route those through your platform's standard log
+  collection rather than a file this app manages. `src/api/private_logs.py` keeps
+  personal data out of them: an error is logged with its kind and the lines of code
+  it passed through, but without its message, and filing ids are cut to six
+  letters. A filer who sees "Reference: 4e018c156c38" gives you the text to search for.
 
 ---
 
@@ -214,9 +229,24 @@ production, put it behind:
   Vercel gets TLS automatically; a container platform / PaaS hosting the
   engine typically offers managed TLS on its ingress).
 
-If you do terminate TLS with your own nginx/Caddy in front of this app, the
-engine takes the visitor's address from `X-Forwarded-For`, but only on requests that
-carry the API key, i.e. from the Next.js server.
+**The website needs a proxy in front too.** `next start` passes on whatever
+`X-Forwarded-For` a visitor sends, so without a proxy that sets it, one visitor can
+pretend to be many and dodge the limit per visitor (the limit for everyone together
+still holds). The proxy should also drop uploads that are too large or stall. Hosting
+platforms such as Vercel set the header themselves. With nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;  # replaces what the visitor sent
+    client_max_body_size 16m;                       # the engine takes files up to 15 MB
+    client_body_timeout 15s;                        # a stalled upload ends here
+    proxy_read_timeout 150s;                        # reading a paper can take 2 minutes
+}
+```
+
+With more proxies in a row, each adding an address, set `QUADTAX_TRUSTED_PROXIES`.
 
 ---
 
@@ -264,8 +294,8 @@ infrastructure than this app currently warrants. A proportionate approach:
 `.github/workflows/ci.yml` runs three jobs on every push and pull request
 (any branch):
 
-1. **Backend (pytest)** — installs `nra-tax-engine` with dev extras and runs
-   the full test suite (`python3 -m pytest -q`).
+1. **Backend (pytest)** — installs `requirements.lock` and runs the full test
+   suite (`python3 -m pytest -q`).
 2. **Frontend (typecheck + build)** — `npx tsc --noEmit` and `npx next build`
    against `nra-tax-client/`.
 3. **OpenAPI schema drift check** — regenerates `openapi.json` from the live

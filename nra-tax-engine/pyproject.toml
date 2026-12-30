@@ -3,7 +3,7 @@ name = "nra-tax-engine"
 version = "0.1.0"
 description = "A hybrid tax preparation engine for Nonresident Alien (F-1/J-1) international students"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.11"
 license = {text = "MIT"}
 
 dependencies = [
@@ -14,7 +14,7 @@ dependencies = [
     "uvicorn>=0.23,<1.0",
     "python-multipart>=0.0.9",
     "pypdfium2>=5.0",
-    "pillow>=10.0",
+    "pillow>=13.0",
     "slowapi>=0.1.9,<1.0",
     "rapidocr>=3.10,<4.0",
     "onnxruntime>=1.20",
