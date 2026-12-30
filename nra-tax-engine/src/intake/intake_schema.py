@@ -14,28 +14,71 @@ Keeping these together kills the previous hand-rolled-interface drift between
 
 from __future__ import annotations
 
-from typing import List, Literal, Optional
+from datetime import date
+from typing import Annotated, Any, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from src.functions.letters import lost_letters
 
 FilingStatus = Literal["single", "mfs", "qss"]
 
 
-class IntakeIdentity(BaseModel):
-    """Demographic, identifier, and address fields."""
+def _real_date(value: str) -> str:
+    if not value:
+        return value
+    try:
+        day = date.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"{value} is not a date. Write it as year-month-day.") from None
+    if not 1900 <= day.year <= 2100:
+        raise ValueError(f"{value} cannot be right. Check the year.")
+    return day.isoformat()
 
-    model_config = ConfigDict(extra="forbid")
+
+IsoDate = Annotated[str, AfterValidator(_real_date)]
+Year = Annotated[int, Field(ge=1900, le=2100)]
+Dollars = Annotated[float, Field(ge=0, le=100_000_000)]
+
+
+class _Answers(BaseModel):
+    """What a person typed: no unknown fields, one line each, in letters a form can print."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, str_max_length=300)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _one_printable_line(cls, value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        lost = lost_letters(value)
+        if lost:
+            raise ValueError(
+                f"The tax forms cannot print \u201c{lost[:10]}\u201d. Use Latin letters, as in your passport."
+            )
+        return " ".join("".join(c if c.isprintable() else " " for c in value).split())
+
+
+class IntakeIdentity(_Answers):
+    """Demographic, identifier, and address fields."""
 
     first_name: str = ""
     middle_initial: str = ""
     last_name: str = ""
     suffix: str = ""
-    date_of_birth: Optional[str] = Field(
+    date_of_birth: Optional[IsoDate] = Field(
         default=None, description="ISO date (YYYY-MM-DD)."
     )
 
     ssn: str = Field(default="", description="9 digits, no dashes. Empty if no SSN.")
     itin: str = Field(default="", description="9 digits, no dashes. Empty if no ITIN.")
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def _already_born(cls, value: Optional[str]) -> Optional[str]:
+        if value and value > date.today().isoformat():
+            raise ValueError("Your date of birth is in the future. Check the year.")
+        return value
 
     @field_validator("ssn", "itin", "spouse_ssn_or_itin")
     @classmethod
@@ -52,9 +95,9 @@ class IntakeIdentity(BaseModel):
     # Only printed on Form W-7 (filers without SSN and ITIN).
     country_of_birth: str = Field(default="", description="ISO2 country code.")
     sex: Literal["", "M", "F"] = ""
-    passport_expiration: str = Field(default="", description="ISO date (YYYY-MM-DD).")
+    passport_expiration: IsoDate = Field(default="", description="ISO date (YYYY-MM-DD).")
     visa_number: str = Field(default="", description="Number printed in red on the visa.")
-    visa_expiration: str = Field(default="", description="ISO date (YYYY-MM-DD).")
+    visa_expiration: IsoDate = Field(default="", description="ISO date (YYYY-MM-DD).")
 
     us_address_line1: str = ""
     us_address_line2: str = ""
@@ -79,28 +122,36 @@ class IntakeIdentity(BaseModel):
     spouse_ssn_or_itin: str = ""
 
 
-class IntakeStay(BaseModel):
+class IntakeStay(_Answers):
     """One stay in the US."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    entry_date: str = Field(description="ISO date the filer entered the US.")
-    exit_date: Optional[str] = Field(
+    entry_date: IsoDate = Field(description="ISO date the filer entered the US.")
+    exit_date: Optional[IsoDate] = Field(
         default=None, description="ISO date the filer left; null while still in the US."
     )
 
+    @model_validator(mode="after")
+    def _in_order(self) -> "IntakeStay":
+        if not self.entry_date:
+            raise ValueError("One of your trips has no entry date.")
+        if self.exit_date and self.exit_date < self.entry_date:
+            raise ValueError(
+                f"You left on {self.exit_date}, before you entered on {self.entry_date}. "
+                "Check both dates."
+            )
+        return self
 
-class IntakeResidency(BaseModel):
+
+class IntakeResidency(_Answers):
     """Residency / visa context."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    tax_year: int = Field(default=2025, ge=2024)
+    tax_year: int = Field(default=2025, ge=2024, le=2100)
     visa_type: str = Field(default="F-1")
     visa_subtype: Literal["student", "teacher_researcher", "trainee", "other"] = "student"
-    first_us_arrival_year: int = Field(default=2024, ge=1900)
+    first_us_arrival_year: Year = 2024
     travel: List[IntakeStay] = Field(
         default_factory=list,
+        max_length=500,
         description=(
             "US stays covering the tax year and the two years before it. When "
             "present, days are counted from these dates and no LLM is used."
@@ -108,13 +159,14 @@ class IntakeResidency(BaseModel):
     )
     prior_us_visa_history: List[str] = Field(
         default_factory=list,
+        max_length=50,
         description=(
             "ISO date strings or 'YYYY' for each prior visa entry. Used to "
             "compute the cumulative 5-year exempt window."
         ),
     )
     prior_year_residency_status: Literal["nonresident_alien", "resident_alien", "none"] = "none"
-    first_us_entry_date: Optional[str] = Field(
+    first_us_entry_date: Optional[IsoDate] = Field(
         default=None,
         description=(
             "ISO date of the filer's first-ever US entry. Only used for "
@@ -126,7 +178,7 @@ class IntakeResidency(BaseModel):
         default=True,
         description="False if the filer left the US before the end of the tax year.",
     )
-    intended_departure_date: Optional[str] = Field(
+    intended_departure_date: Optional[IsoDate] = Field(
         default=None,
         description=(
             "ISO date the filer left (or intends to leave) the US, when "
@@ -136,18 +188,9 @@ class IntakeResidency(BaseModel):
     )
 
 
-class IntakeIncome(BaseModel):
-    """Income context the LLM-OCR alone can't supply."""
+class IntakeIncome(_Answers):
+    """What the papers do not say about the income."""
 
-    model_config = ConfigDict(extra="forbid")
-
-    income_description: str = Field(
-        default="",
-        description=(
-            "Free-text description of the filer's primary income source. "
-            "Drives the L4 LLM treaty-category classifier."
-        ),
-    )
     requires_services: bool = Field(
         default=False,
         description="True if the filer's grant required services (drives Code 16 routing).",
@@ -159,11 +202,11 @@ class IntakeIncome(BaseModel):
     prior_months_treaty_claimed: Optional[int] = Field(
         default=None,
         ge=0,
+        le=1200,
         description="Months in earlier years this treaty benefit was claimed (Schedule OI L(1)(c)).",
     )
-    prior_year_treaty_claim_total: float = Field(
+    prior_year_treaty_claim_total: Dollars = Field(
         default=0.0,
-        ge=0.0,
         description=(
             "Display-only prior-year treaty exempt amount (Schedule OI's "
             "TY2025 Item L column (c) actually asks for a number of "
@@ -174,10 +217,8 @@ class IntakeIncome(BaseModel):
     )
 
 
-class IntakeNYContext(BaseModel):
+class IntakeNYContext(_Answers):
     """NY-specific MCQ answers (set to None to skip the NY pipeline)."""
-
-    model_config = ConfigDict(extra="forbid")
 
     days_in_ny: int = Field(default=0, ge=0, le=366)
     has_permanent_abode_in_ny: bool = False
@@ -194,10 +235,8 @@ class IntakeNYContext(BaseModel):
     institution_1042s_in_ny: bool = True
 
 
-class IntakeFICA(BaseModel):
+class IntakeFICA(_Answers):
     """FICA-refund-claim context (Form 843 path)."""
-
-    model_config = ConfigDict(extra="forbid")
 
     employer_attempted_refund: bool = Field(
         default=False,
@@ -211,10 +250,8 @@ class IntakeFICA(BaseModel):
     employer_ein: str = ""
 
 
-class IntakeBanking(BaseModel):
+class IntakeBanking(_Answers):
     """Direct-deposit routing info for federal refunds."""
-
-    model_config = ConfigDict(extra="forbid")
 
     routing_number: str = Field(default="", description="9-digit routing number.")
     account_number: str = ""
@@ -233,10 +270,8 @@ class IntakeBanking(BaseModel):
         return digits
 
 
-class IntakeElections(BaseModel):
+class IntakeElections(_Answers):
     """Tax elections / disclosures the user has previously made."""
-
-    model_config = ConfigDict(extra="forbid")
 
     section_6013g_election: bool = Field(
         default=False,
@@ -251,34 +286,30 @@ class IntakeElections(BaseModel):
     closer_connection_exception_claimed: bool = False
 
 
-class IntakeExtras(BaseModel):
+class IntakeExtras(_Answers):
     """Miscellaneous intake answers from the frontend's "extras" step."""
-
-    model_config = ConfigDict(extra="forbid")
 
     is_full_time_student: bool = False
     is_degree_candidate: bool = False
     is_opt_cpt: bool = False
     had_digital_assets: bool = False
     can_be_claimed_as_dependent: bool = False
-    charitable_cash_gifts: float = Field(default=0.0, ge=0.0)
+    charitable_cash_gifts: Dollars = 0.0
     was_married_on_last_day: bool = False
     made_estimated_federal_payments: bool = False
-    estimated_federal_payment_amount: float = Field(default=0.0, ge=0.0)
+    estimated_federal_payment_amount: Dollars = 0.0
     made_estimated_state_payments: bool = False
     filed_federal_extension: bool = False
     filed_previous_federal_return: bool = Field(
         default=False,
         description="Schedule OI Item I — filed a 1040 in the prior tax year.",
     )
-    previous_return_year: Optional[int] = None
+    previous_return_year: Optional[Year] = None
     previous_return_type: str = ""
 
 
-class IntakeSchool(BaseModel):
+class IntakeSchool(_Answers):
     """School or exchange program, as printed on the I-20 / DS-2019 (Form 8843)."""
-
-    model_config = ConfigDict(extra="forbid")
 
     name: str = ""
     address: str = Field(default="", description="One line: street, city, state ZIP.")
@@ -290,10 +321,8 @@ class IntakeSchool(BaseModel):
     length_of_stay: str = Field(default="", description="Program length, e.g. '24 months'.")
 
 
-class IntakeDeclarations(BaseModel):
+class IntakeDeclarations(_Answers):
     """Yes/No statements printed on Schedule OI and Form 8843. Null = not asked."""
-
-    model_config = ConfigDict(extra="forbid")
 
     ever_us_citizen: Optional[bool] = None
     ever_green_card_holder: Optional[bool] = None
@@ -306,10 +335,8 @@ class IntakeDeclarations(BaseModel):
     )
 
 
-class IntakePayload(BaseModel):
+class IntakePayload(_Answers):
     """Top-level intake payload — POSTed to /api/v1/submit."""
-
-    model_config = ConfigDict(extra="forbid")
 
     identity: IntakeIdentity
     residency: IntakeResidency

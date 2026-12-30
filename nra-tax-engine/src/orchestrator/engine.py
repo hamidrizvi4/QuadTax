@@ -116,8 +116,9 @@ class TaxEngine:
         """Initialize the orchestrator.
 
         Args:
-            llm_client: OpenAI-compatible client. Pass an explicit instance in
-                tests to avoid the default lazy ``OpenAI()`` construction.
+            llm_client: OpenAI-compatible client, needed only for the OCR text
+                arguments below. The API passes ``documents`` and no client, so a
+                filing cannot reach a model.
             secondary_llm_client: Optional second client for dual-extract
                 cross-checking. Forwarded to each LLM agent.
             force_assembly: When True the engine bypasses the human-review
@@ -360,7 +361,7 @@ class TaxEngine:
         visa_type = mcq_answers["visa_type"]
         first_us_arrival_year = mcq_answers["first_us_arrival_year"]
         tax_residence_country = mcq_answers["tax_residence_country"]
-        income_description = mcq_answers["income_description"]
+        income_description = mcq_answers.get("income_description", "")
         requires_services = mcq_answers["requires_services"]
         is_qualified_expense = mcq_answers["is_qualified_expense"]
 
@@ -370,7 +371,7 @@ class TaxEngine:
             layer_id="L1",
             function_name="ResidencyAgent.process_residency",
             state=state,
-            rationale="OCR'd I-94 day counts handed to SPT calculator.",
+            rationale="Days in the US counted from the travel dates, then the presence test.",
             executor=lambda: residency_agent.process_residency(
                 i94_ocr_text=i94_ocr_text,
                 tax_year=tax_year,
@@ -405,7 +406,7 @@ class TaxEngine:
             layer_id="L4",
             function_name="TreatyAgent.process_treaties",
             state=state,
-            rationale="LLM classified income; deterministic evaluator applied every matching article.",
+            rationale="Every treaty article of the country checked against the visa and each kind of income.",
             executor=lambda: treaty_agent.process_treaties(
                 tax_residence_country=tax_residence_country,
                 income_description=income_description,

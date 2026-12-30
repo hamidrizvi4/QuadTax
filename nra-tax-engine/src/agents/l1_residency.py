@@ -18,7 +18,7 @@ from src.agents._llm_cache import LLMExtractionCache
 from src.agents._llm_safety import safe_parse
 from src.functions.spt_calculator import SubstantialPresenceCalculator
 from src.functions.travel_days import days_in_year
-from src.llm_config import PRIMARY_MODEL, SECONDARY_MODEL, get_openai_client
+from src.llm_config import PRIMARY_MODEL, SECONDARY_MODEL
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
@@ -59,8 +59,8 @@ class ResidencyAgent:
         """Initialize the residency agent with an OpenAI client.
 
         Args:
-            llm_client: An instance of the OpenAI client. If not provided,
-                it will attempt to initialize a default one.
+            llm_client: OpenAI-compatible client, needed only for OCR text. The API
+                has travel dates instead and gives none.
             secondary_llm_client: Optional second client used for dual-extract
                 cross-checking of critical numeric fields.
         """
@@ -103,7 +103,7 @@ class ResidencyAgent:
         return _i94_extraction_cache.get_or_call(
             cache_key,
             lambda: safe_parse(
-                primary_client=self.llm_client or get_openai_client(),
+                primary_client=self.llm_client,
                 primary_model=PRIMARY_MODEL,
                 messages=[
                     {"role": "system", "content": system_prompt},

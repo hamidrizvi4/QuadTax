@@ -61,6 +61,6 @@ def require_api_key(api_key: str | None = Security(_api_key_header)) -> str:
     if not api_key or not api_key.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing API key.")
     token = api_key[len("Bearer ") :]
-    if not hmac.compare_digest(token, expected):
+    if not hmac.compare_digest(token.encode(), expected.encode()):
         raise HTTPException(status_code=401, detail="Invalid API key.")
     return token

@@ -25,7 +25,7 @@ from src.functions.withholding_reconciler import (
     W2Entry,
     reconcile,
 )
-from src.llm_config import PRIMARY_MODEL, SECONDARY_MODEL, get_openai_client
+from src.llm_config import PRIMARY_MODEL, SECONDARY_MODEL
 from src.orchestrator.state import FicaEmployer
 
 if TYPE_CHECKING:
@@ -143,7 +143,7 @@ class IncomeAgent:
         return _extraction_cache.get_or_call(
             cache_key,
             lambda: safe_parse(
-                primary_client=self.llm_client or get_openai_client(),
+                primary_client=self.llm_client,
                 primary_model=PRIMARY_MODEL,
                 messages=[
                     {"role": "system", "content": system_prompt},

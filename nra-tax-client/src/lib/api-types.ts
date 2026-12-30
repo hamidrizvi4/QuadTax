@@ -817,15 +817,9 @@ export interface components {
         };
         /**
          * IntakeIncome
-         * @description Income context the LLM-OCR alone can't supply.
+         * @description What the papers do not say about the income.
          */
         IntakeIncome: {
-            /**
-             * Income Description
-             * @description Free-text description of the filer's primary income source. Drives the L4 LLM treaty-category classifier.
-             * @default
-             */
-            income_description: string;
             /**
              * Requires Services
              * @description True if the filer's grant required services (drives Code 16 routing).

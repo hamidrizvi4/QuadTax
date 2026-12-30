@@ -701,12 +701,14 @@
         "properties": {
           "routing_number": {
             "type": "string",
+            "maxLength": 300,
             "title": "Routing Number",
             "description": "9-digit routing number.",
             "default": ""
           },
           "account_number": {
             "type": "string",
+            "maxLength": 300,
             "title": "Account Number",
             "default": ""
           },
@@ -774,6 +776,7 @@
           },
           "visa_change_details": {
             "type": "string",
+            "maxLength": 300,
             "title": "Visa Change Details",
             "default": ""
           },
@@ -870,6 +873,7 @@
           },
           "charitable_cash_gifts": {
             "type": "number",
+            "maximum": 100000000.0,
             "minimum": 0.0,
             "title": "Charitable Cash Gifts",
             "default": 0.0
@@ -886,6 +890,7 @@
           },
           "estimated_federal_payment_amount": {
             "type": "number",
+            "maximum": 100000000.0,
             "minimum": 0.0,
             "title": "Estimated Federal Payment Amount",
             "default": 0.0
@@ -909,7 +914,9 @@
           "previous_return_year": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 2100.0,
+                "minimum": 1900.0
               },
               {
                 "type": "null"
@@ -919,6 +926,7 @@
           },
           "previous_return_type": {
             "type": "string",
+            "maxLength": 300,
             "title": "Previous Return Type",
             "default": ""
           }
@@ -944,11 +952,13 @@
           },
           "employer_name": {
             "type": "string",
+            "maxLength": 300,
             "title": "Employer Name",
             "default": ""
           },
           "employer_ein": {
             "type": "string",
+            "maxLength": 300,
             "title": "Employer Ein",
             "default": ""
           }
@@ -962,28 +972,33 @@
         "properties": {
           "first_name": {
             "type": "string",
+            "maxLength": 300,
             "title": "First Name",
             "default": ""
           },
           "middle_initial": {
             "type": "string",
+            "maxLength": 300,
             "title": "Middle Initial",
             "default": ""
           },
           "last_name": {
             "type": "string",
+            "maxLength": 300,
             "title": "Last Name",
             "default": ""
           },
           "suffix": {
             "type": "string",
+            "maxLength": 300,
             "title": "Suffix",
             "default": ""
           },
           "date_of_birth": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 300
               },
               {
                 "type": "null"
@@ -994,41 +1009,48 @@
           },
           "ssn": {
             "type": "string",
+            "maxLength": 300,
             "title": "Ssn",
             "description": "9 digits, no dashes. Empty if no SSN.",
             "default": ""
           },
           "itin": {
             "type": "string",
+            "maxLength": 300,
             "title": "Itin",
             "description": "9 digits, no dashes. Empty if no ITIN.",
             "default": ""
           },
           "country_of_citizenship": {
             "type": "string",
+            "maxLength": 300,
             "title": "Country Of Citizenship",
             "description": "ISO2 country code.",
             "default": ""
           },
           "country_of_tax_residence": {
             "type": "string",
+            "maxLength": 300,
             "title": "Country Of Tax Residence",
             "description": "ISO2 country code.",
             "default": ""
           },
           "passport_number": {
             "type": "string",
+            "maxLength": 300,
             "title": "Passport Number",
             "default": ""
           },
           "passport_country": {
             "type": "string",
+            "maxLength": 300,
             "title": "Passport Country",
             "description": "ISO2 country code.",
             "default": ""
           },
           "country_of_birth": {
             "type": "string",
+            "maxLength": 300,
             "title": "Country Of Birth",
             "description": "ISO2 country code.",
             "default": ""
@@ -1045,89 +1067,106 @@
           },
           "passport_expiration": {
             "type": "string",
+            "maxLength": 300,
             "title": "Passport Expiration",
             "description": "ISO date (YYYY-MM-DD).",
             "default": ""
           },
           "visa_number": {
             "type": "string",
+            "maxLength": 300,
             "title": "Visa Number",
             "description": "Number printed in red on the visa.",
             "default": ""
           },
           "visa_expiration": {
             "type": "string",
+            "maxLength": 300,
             "title": "Visa Expiration",
             "description": "ISO date (YYYY-MM-DD).",
             "default": ""
           },
           "us_address_line1": {
             "type": "string",
+            "maxLength": 300,
             "title": "Us Address Line1",
             "default": ""
           },
           "us_address_line2": {
             "type": "string",
+            "maxLength": 300,
             "title": "Us Address Line2",
             "default": ""
           },
           "us_city": {
             "type": "string",
+            "maxLength": 300,
             "title": "Us City",
             "default": ""
           },
           "us_state": {
             "type": "string",
+            "maxLength": 300,
             "title": "Us State",
             "default": ""
           },
           "us_zip": {
             "type": "string",
+            "maxLength": 300,
             "title": "Us Zip",
             "default": ""
           },
           "foreign_address_line1": {
             "type": "string",
+            "maxLength": 300,
             "title": "Foreign Address Line1",
             "default": ""
           },
           "foreign_address_line2": {
             "type": "string",
+            "maxLength": 300,
             "title": "Foreign Address Line2",
             "default": ""
           },
           "foreign_city": {
             "type": "string",
+            "maxLength": 300,
             "title": "Foreign City",
             "default": ""
           },
           "foreign_state_province": {
             "type": "string",
+            "maxLength": 300,
             "title": "Foreign State Province",
             "default": ""
           },
           "foreign_country": {
             "type": "string",
+            "maxLength": 300,
             "title": "Foreign Country",
             "default": ""
           },
           "foreign_postal_code": {
             "type": "string",
+            "maxLength": 300,
             "title": "Foreign Postal Code",
             "default": ""
           },
           "occupation": {
             "type": "string",
+            "maxLength": 300,
             "title": "Occupation",
             "default": "Student"
           },
           "daytime_phone": {
             "type": "string",
+            "maxLength": 300,
             "title": "Daytime Phone",
             "default": ""
           },
           "email": {
             "type": "string",
+            "maxLength": 300,
             "title": "Email",
             "default": ""
           },
@@ -1143,16 +1182,19 @@
           },
           "spouse_first_name": {
             "type": "string",
+            "maxLength": 300,
             "title": "Spouse First Name",
             "default": ""
           },
           "spouse_last_name": {
             "type": "string",
+            "maxLength": 300,
             "title": "Spouse Last Name",
             "default": ""
           },
           "spouse_ssn_or_itin": {
             "type": "string",
+            "maxLength": 300,
             "title": "Spouse Ssn Or Itin",
             "default": ""
           }
@@ -1164,12 +1206,6 @@
       },
       "IntakeIncome": {
         "properties": {
-          "income_description": {
-            "type": "string",
-            "title": "Income Description",
-            "description": "Free-text description of the filer's primary income source. Drives the L4 LLM treaty-category classifier.",
-            "default": ""
-          },
           "requires_services": {
             "type": "boolean",
             "title": "Requires Services",
@@ -1186,6 +1222,7 @@
             "anyOf": [
               {
                 "type": "integer",
+                "maximum": 1200.0,
                 "minimum": 0.0
               },
               {
@@ -1197,6 +1234,7 @@
           },
           "prior_year_treaty_claim_total": {
             "type": "number",
+            "maximum": 100000000.0,
             "minimum": 0.0,
             "title": "Prior Year Treaty Claim Total",
             "description": "Display-only prior-year treaty exempt amount (Schedule OI's TY2025 Item L column (c) actually asks for a number of months, not a dollar figure \u2014 see TreatyState.prior_year_treaty_claim_total for detail; this value never reaches the AcroForm).",
@@ -1206,7 +1244,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "IntakeIncome",
-        "description": "Income context the LLM-OCR alone can't supply."
+        "description": "What the papers do not say about the income."
       },
       "IntakeNYContext": {
         "properties": {
@@ -1344,12 +1382,14 @@
         "properties": {
           "tax_year": {
             "type": "integer",
+            "maximum": 2100.0,
             "minimum": 2024.0,
             "title": "Tax Year",
             "default": 2025
           },
           "visa_type": {
             "type": "string",
+            "maxLength": 300,
             "title": "Visa Type",
             "default": "F-1"
           },
@@ -1366,6 +1406,7 @@
           },
           "first_us_arrival_year": {
             "type": "integer",
+            "maximum": 2100.0,
             "minimum": 1900.0,
             "title": "First Us Arrival Year",
             "default": 2024
@@ -1375,14 +1416,17 @@
               "$ref": "#/components/schemas/IntakeStay"
             },
             "type": "array",
+            "maxItems": 500,
             "title": "Travel",
             "description": "US stays covering the tax year and the two years before it. When present, days are counted from these dates and no LLM is used."
           },
           "prior_us_visa_history": {
             "items": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 300
             },
             "type": "array",
+            "maxItems": 50,
             "title": "Prior Us Visa History",
             "description": "ISO date strings or 'YYYY' for each prior visa entry. Used to compute the cumulative 5-year exempt window."
           },
@@ -1399,7 +1443,8 @@
           "first_us_entry_date": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 300
               },
               {
                 "type": "null"
@@ -1417,7 +1462,8 @@
           "intended_departure_date": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 300
               },
               {
                 "type": "null"
@@ -1436,33 +1482,39 @@
         "properties": {
           "name": {
             "type": "string",
+            "maxLength": 300,
             "title": "Name",
             "default": ""
           },
           "address": {
             "type": "string",
+            "maxLength": 300,
             "title": "Address",
             "description": "One line: street, city, state ZIP.",
             "default": ""
           },
           "phone": {
             "type": "string",
+            "maxLength": 300,
             "title": "Phone",
             "default": ""
           },
           "director_name": {
             "type": "string",
+            "maxLength": 300,
             "title": "Director Name",
             "default": ""
           },
           "director_address": {
             "type": "string",
+            "maxLength": 300,
             "title": "Director Address",
             "description": "Blank = same as the school's.",
             "default": ""
           },
           "director_phone": {
             "type": "string",
+            "maxLength": 300,
             "title": "Director Phone",
             "default": ""
           },
@@ -1473,6 +1525,7 @@
           },
           "length_of_stay": {
             "type": "string",
+            "maxLength": 300,
             "title": "Length Of Stay",
             "description": "Program length, e.g. '24 months'.",
             "default": ""
@@ -1487,13 +1540,15 @@
         "properties": {
           "entry_date": {
             "type": "string",
+            "maxLength": 300,
             "title": "Entry Date",
             "description": "ISO date the filer entered the US."
           },
           "exit_date": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 300
               },
               {
                 "type": "null"

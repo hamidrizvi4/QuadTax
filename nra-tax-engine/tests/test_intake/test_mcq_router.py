@@ -40,7 +40,6 @@ def _full_payload() -> IntakePayload:
             first_us_arrival_year=2024,
         ),
         income=IntakeIncome(
-            income_description="On-campus dining hall worker",
             requires_services=True,
             is_qualified_expense=False,
         ),

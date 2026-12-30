@@ -21,10 +21,12 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, List, Literal, Optional, Sequence, Tuple
+from typing import Annotated, Any, List, Literal, Optional, Sequence, Tuple
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from src.agents._llm_safety import safe_parse
 from src.database.countries import from_irs_code, to_iso2
@@ -32,7 +34,12 @@ from src.functions.travel_days import days_in_year, stays_from_events
 from src.intake import local_ocr
 from src.intake.mrz import parse_mrz
 from src.intake.ocr_parser import DocumentParser, ParsedDocument, UnreadableDocumentError
-from src.llm_config import PRIMARY_MODEL, get_openai_client, send_images
+from src.llm_config import (
+    PRIMARY_MODEL,
+    ModelUnavailableError,
+    get_openai_client,
+    send_images,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -203,6 +210,34 @@ class OcrResult(BaseModel):
     files: List[FileReport] = Field(default_factory=list)
 
 
+def _plausible(documents: OcrResult) -> OcrResult:
+    """Refuse what no paper can say. The browser sends the papers back to us, so this
+    also stops numbers and texts made up to break the calculation or the forms."""
+
+    def check(value: Any) -> None:
+        if isinstance(value, dict):
+            for item in value.values():
+                check(item)
+        elif isinstance(value, list):
+            if len(value) > 500:  # rows of a travel history
+                raise ValueError("One of your papers has too many rows.")
+            for item in value:
+                check(item)
+        elif isinstance(value, str):
+            if len(value) > 1000:
+                raise ValueError("One of your papers has a text that is too long.")
+        elif value is not None and not 0 <= value <= 100_000_000:  # also refuses NaN
+            raise ValueError("One of your papers has a number that cannot be right.")
+
+    if len(documents.w2s) + len(documents.form_1042s) + len(documents.form_1099s) > 40:
+        raise ValueError("These are too many papers for one return.")
+    check(documents.model_dump())
+    return documents
+
+
+Papers = Annotated[OcrResult, AfterValidator(_plausible)]
+
+
 class _Classification(BaseModel):
     doc_type: DocType
 
@@ -256,6 +291,13 @@ _KEYWORDS: Sequence[Tuple[DocType, str]] = (
     ("i94", r"Travel History|I-94|Class of Admission"),
     ("passport", r"\bP[<A-Z][A-Z]{3}[A-Z<]{10,}"),
 )
+
+# Pages that hold the data, counted from the one with the title. Others: two.
+_DATA_PAGES = {"i94": 6, "school": 1}
+
+# Page images are large and reading them uses every core, so two files at a time.
+_OPEN_FILES = threading.BoundedSemaphore(2)
+_READING_SECONDS = 30  # then go on with the pages read so far
 
 # Forms whose printed amounts are compared with the model's answer, both ways.
 _AMOUNT_FORMS = ("w2", "1042s")
@@ -380,15 +422,20 @@ def _read_locally(doc: ParsedDocument) -> None:
     """Make ``doc.text`` complete: from the PDF itself if it can be, else from its pages."""
     if not doc.has_pictures and _type_by_title(doc.text):
         return
-    doc.text = local_ocr.read_pages(doc.pages)
-    if len(doc.pages) == 1 and not _type_by_title(doc.text):
-        # Perhaps a photo taken sideways or upside down.
-        for angle in (90, 270, 180):
-            turned = doc.pages[0].rotate(angle, expand=True)
-            text = local_ocr.read_pages([turned])
-            if _type_by_title(text):
-                doc.pages, doc.text = [turned], text
-                return
+    texts: List[str] = []
+    left = None  # pages still to read, once a title says what this is
+    stop = time.monotonic() + _READING_SECONDS
+    for number, page in enumerate(doc.pages, 1):
+        text = local_ocr.read_page(page)
+        texts.append(f"--- page {number} ---\n{text}")
+        doc_type = _type_by_title(text)
+        if left is None and doc_type:
+            left = _DATA_PAGES.get(doc_type, 2)
+        if left is not None:
+            left -= 1
+        if left == 0 or time.monotonic() > stop:
+            break
+    doc.text = "\n".join(texts)
 
 
 class DocumentExtractor:
@@ -438,21 +485,25 @@ class DocumentExtractor:
         missing = unused_amounts(data, doc.text)
         if missing:
             listed = ", ".join(f"{m:.2f}" for m in missing)
-            again = self._transcribe(
-                doc, doc_type,
-                f"A first reading left out these printed numbers: {listed}. Put each one in its "
-                "field if the schema has a field for it.",
-            )
+            try:
+                again = self._transcribe(
+                    doc, doc_type,
+                    f"A first reading left out these printed numbers: {listed}. Put each one in "
+                    "its field if the schema has a field for it.",
+                )
+            except Exception:  # noqa: BLE001
+                # The first reading still stands, and the filer is told what it left out.
+                logger.warning("The second look at one %s failed", doc_type)
+                return data
             if len(unused_amounts(again, doc.text)) < len(missing):
                 return again
         return data
 
     def _transcribe(self, doc: ParsedDocument, doc_type: str, hint: str = ""):
         schema, instructions = _PROMPTS[doc_type]
-        # Travel histories run over several pages; an I-20's data is on page 1.
-        pages = {"i94": 6, "school": 1, "passport": 2}.get(doc_type, 2)
         return self._call(
-            schema, f"{_COMMON}\n\n{instructions} {hint}", doc, detail="high", max_pages=pages
+            schema, f"{_COMMON}\n\n{instructions} {hint}", doc, detail="high",
+            max_pages=_DATA_PAGES.get(doc_type, 2),
         )
 
     # -- Post-processing ----------------------------------------------------
@@ -522,13 +573,19 @@ class DocumentExtractor:
         filename: str,
         tax_year: int = 2025,
     ) -> OcrResult:
-        """One file, never raising: a bad scan must not lose the other documents."""
+        """One file. What is wrong with it is reported, not raised.
+
+        Raises:
+            ModelUnavailableError: nothing is wrong with the file, but it was not read.
+        """
         report = FileReport(filename=filename)
         result = OcrResult(files=[report])
         try:
-            doc = self.parser.load(file_bytes, filename)
-            if not send_images():
-                _read_locally(doc)
+            with _OPEN_FILES:
+                doc = self.parser.load(file_bytes, filename)
+                if not send_images():
+                    _read_locally(doc)
+                    doc.pages = []
             report.doc_type = self.classify(doc)
             report.label = DOC_LABELS[report.doc_type]
             if report.doc_type == "other":
@@ -547,7 +604,7 @@ class DocumentExtractor:
                 unused = unused_amounts(data, doc.text)
                 if unused:
                     report.messages.append(
-                        f"We did not use {' and '.join(map(_money, unused))} from this paper. "
+                        f"We did not use {' and '.join(map(_money, unused[:5]))} from this paper. "
                         "Please check that the amounts below are complete."
                     )
             report.status = "check" if report.messages else "ok"
@@ -555,9 +612,11 @@ class DocumentExtractor:
                 getattr(result, _RESULT_FIELD[report.doc_type]).append(data)
             else:
                 setattr(result, report.doc_type, data)
-            return result
+            return _plausible(result)
         except UnreadableDocumentError as exc:
             report.messages = [str(exc)]
+        except ModelUnavailableError:
+            raise
         except Exception:  # noqa: BLE001
             logger.exception("Extraction failed for one %s upload", report.doc_type)
             report.messages = ["We could not read this file. Try a clearer photo or the PDF."]

@@ -111,7 +111,6 @@ class MCQRouter:
             "visa_type": payload.residency.visa_type,
             "first_us_arrival_year": payload.residency.first_us_arrival_year,
             "tax_residence_country": payload.identity.country_of_tax_residence,
-            "income_description": payload.income.income_description,
             "requires_services": payload.income.requires_services,
             "is_qualified_expense": payload.income.is_qualified_expense,
         }

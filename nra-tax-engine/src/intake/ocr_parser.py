@@ -1,27 +1,24 @@
 """Turns an uploaded file into page images and, where a PDF has it, exact text.
 
 Works for native PDFs, scanned PDFs and phone photos. Text keeps its position,
-because a W-2 without it loses which number sits in which box. Rendering uses
-pypdfium2, so no system packages are needed.
+because a W-2 without it loses which number sits in which box. The file itself is
+only touched by :mod:`open_upload`, a separate program with limits.
 """
 
 from __future__ import annotations
 
 import base64
 import io
-import threading
+import json
+import os
+import subprocess
+import sys
 from dataclasses import dataclass, field
-from typing import List, Tuple
+from typing import List
 
-import pypdfium2 as pdfium
-import pypdfium2.raw as pdfium_c
-from PIL import Image, ImageOps
+from PIL import Image
 
-MAX_PAGES = 8
-_RENDER_SCALE = 2.6  # ≈190 DPI
-_MAX_SIDE = 2000
-# PDFium is not thread-safe; uploads are read from a thread pool.
-_PDFIUM_LOCK = threading.Lock()
+from src.intake import open_upload
 
 
 class UnreadableDocumentError(ValueError):
@@ -57,94 +54,35 @@ def _data_url(image: Image.Image) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
-def positioned(x: float, y: float, text: str) -> str:
-    """One line of page text; ``x`` and ``y`` are fractions of the page from the top left."""
-    return f"[{round(1000 * x)},{round(1000 * y)}] {text}"
-
-
-def _page_lines(page: pdfium.PdfPage) -> List[str]:
-    """The text layer, cut wherever there is a gap wider than a word space."""
-    width, height = page.get_size()
-    layer = page.get_textpage()
-    lines: List[Tuple[float, float, str]] = []
-    text, start, last = "", None, None
-    for i in range(layer.count_chars()):
-        char = layer.get_text_range(i, 1)
-        if not char.strip():
-            text += " " if text and not text.endswith(" ") else ""
-            continue
-        left, bottom, right, top = layer.get_charbox(i, loose=True)
-        if last is not None:
-            size = max(top - bottom, 1.0)
-            same_line = abs(bottom - last[1]) < size / 2
-            if not same_line or not -size / 2 < left - last[0] < size:
-                lines.append((*start, text.strip()))
-                text, start = "", None
-        if start is None:
-            text, start = "", ((height - top) / height, left / width)
-        text += char
-        last = (right, bottom)
-    if start is not None:
-        lines.append((*start, text.strip()))
-    return [positioned(x, y, t) for y, x, t in sorted(lines)]
-
-
-def _has_picture(page: pdfium.PdfPage) -> bool:
-    """Whether an image larger than a logo is on the page."""
-    width, height = page.get_size()
-    for item in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE]):
-        left, bottom, right, top = item.get_bounds()
-        if (right - left) * (top - bottom) > 0.05 * width * height:
-            return True
-    return False
-
-
-def _normalise(image: Image.Image) -> Image.Image:
-    image = ImageOps.exif_transpose(image).convert("RGB")
-    image.thumbnail((_MAX_SIDE, _MAX_SIDE))
-    return image
-
-
 class DocumentParser:
     """Ingests raw file bytes and returns their text layer and page images."""
 
     def load(self, file_bytes: bytes, filename: str = "") -> ParsedDocument:
-        if file_bytes[:1024].lstrip().startswith(b"%PDF"):
-            with _PDFIUM_LOCK:
-                return self._load_pdf(file_bytes, filename)
+        name = filename or "This file"
+        too_much = UnreadableDocumentError(
+            f"{name} is too large or too complicated to open. Try a photo of the paper."
+        )
         try:
-            with Image.open(io.BytesIO(file_bytes)) as image:
-                return ParsedDocument(pages=[_normalise(image)])
-        except Exception as exc:
-            raise UnreadableDocumentError(
-                f"{filename or 'This file'} is not a readable PDF, JPEG or PNG."
-            ) from exc
-
-    @staticmethod
-    def _load_pdf(file_bytes: bytes, filename: str) -> ParsedDocument:
-        try:
-            pdf = pdfium.PdfDocument(file_bytes)
-        except pdfium.PdfiumError as exc:
-            hint = " Remove the password and upload it again." if "assword" in str(exc) else ""
-            raise UnreadableDocumentError(f"{filename or 'This PDF'} cannot be opened.{hint}") from exc
-        try:
-            pdf.init_forms()
-            doc = ParsedDocument(has_pictures=False)
-            texts = []
-            for i in range(min(len(pdf), MAX_PAGES)):
-                if pdf.formenv:
-                    pdf[i].flatten()  # turn values typed into fillable fields into page text
-                page = pdf[i]
-                lines = _page_lines(page)
-                doc.has_pictures = doc.has_pictures or _has_picture(page)
-                if lines:
-                    texts.append("\n".join([f"--- page {i + 1} ---", *lines]))
-                doc.pages.append(_normalise(page.render(scale=_RENDER_SCALE).to_pil()))
-            doc.text = "\n".join(texts)
-            return doc
-        finally:
-            pdf.close()
-
-    def parse_file(self, file_bytes: bytes, filename: str) -> str:
-        """Positioned text layer only (empty for scans and photos)."""
-        return self.load(file_bytes, filename).text
+            opened = subprocess.run(
+                [sys.executable, "-I", open_upload.__file__],
+                input=file_bytes,
+                capture_output=True,
+                timeout=3 * open_upload.SECONDS,  # the processor may be busy
+                # Nothing of the server's environment; Windows needs this one to start.
+                env={k: v for k, v in os.environ.items() if k == "SYSTEMROOT"},
+            )
+        except subprocess.TimeoutExpired:
+            raise too_much from None
+        if opened.returncode:  # out of memory or time, or crashed
+            raise too_much
+        line, _, pixels = opened.stdout.partition(b"\n")
+        facts = json.loads(line)
+        if "refused" in facts:
+            raise UnreadableDocumentError(f"{name} {facts['refused']}")
+        doc = ParsedDocument(text=facts["text"], has_pictures=facts["has_pictures"])
+        start = 0
+        for width, height in facts["sizes"]:
+            end = start + 3 * width * height
+            doc.pages.append(Image.frombytes("RGB", (width, height), pixels[start:end]))
+            start = end
+        return doc

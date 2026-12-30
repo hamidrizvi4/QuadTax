@@ -1,30 +1,62 @@
-"""Shared OpenAI-compatible client construction for the engine's LLM call sites.
+"""The engine's one way to a language model: any provider that speaks OpenAI's API.
 
-Defaults reproduce today's behavior exactly (plain OpenAI() against
-api.openai.com with the gpt-4o-2024-08-06 / gpt-4o-mini model pair). Setting
-OPENAI_BASE_URL, OPENAI_PRIMARY_MODEL, and/or OPENAI_SECONDARY_MODEL routes
-calls through an alternate OpenAI-API-compatible provider (e.g. OpenRouter at
-https://openrouter.ai/api/v1, which requires vendor-prefixed model ids like
-"openai/gpt-4o").
+``OPENAI_BASE_URL``, ``OPENAI_API_KEY`` and ``OPENAI_PRIMARY_MODEL`` choose it. Without a
+base URL it is OpenAI itself. See ``.env.example``.
 """
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
+import time
 from typing import Any, Dict
+
+logger = logging.getLogger(__name__)
+
+# For all questions about one paper, with the repeats and pauses the provider asks for.
+ANSWER_SECONDS = 60
+
+
+class ModelUnavailableError(RuntimeError):
+    """The provider is busy or down. The paper is fine, so asking again later can help."""
+
+
+class ModelClient:
+    """The one call of the OpenAI client that we use, with a limit on the total time.
+
+    The library itself limits only the silence between two bytes. An answer that trickles
+    in, or a long pause the provider asks for, would keep a filer waiting for minutes.
+    """
+
+    def __init__(self) -> None:
+        self.beta = self.chat = self.completions = self
+        self._seconds_left: float = ANSWER_SECONDS
+
+    def parse(self, **request: Any) -> Any:
+        # Imported here because it is slow, and most of the engine never needs it.
+        from openai import APIError
+
+        start = time.monotonic()
+        try:
+            return asyncio.run(self._parse(request))
+        except (APIError, TimeoutError) as exc:
+            status = getattr(exc, "status_code", "")
+            logger.error("The model did not answer: %s %s", type(exc).__name__, status)
+            raise ModelUnavailableError("The model did not answer.") from exc
+        finally:
+            self._seconds_left -= time.monotonic() - start
+
+    async def _parse(self, request: Dict[str, Any]) -> Any:
+        from openai import AsyncOpenAI
+
+        async with asyncio.timeout(self._seconds_left), AsyncOpenAI() as client:
+            return await client.beta.chat.completions.parse(**request)
 
 
 def get_openai_client() -> Any:
-    # Imported lazily (rather than at module load) so tests can patch
-    # openai.OpenAI and so constructing this module never requires an API
-    # key until a client is actually built.
-    from openai import OpenAI
-
-    base_url = os.getenv("OPENAI_BASE_URL")
-    # The SDK's default timeout is 10 minutes; a filer is waiting. It retries
-    # connection errors, 429 and 5xx with backoff.
-    options = {"timeout": 60.0, "max_retries": 3}
-    return OpenAI(base_url=base_url, **options) if base_url else OpenAI(**options)
+    """One client per paper. Tests replace this function."""
+    return ModelClient()
 
 
 def send_images() -> bool:

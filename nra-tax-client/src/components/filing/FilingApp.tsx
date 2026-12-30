@@ -7,6 +7,7 @@ import { Logo } from '@/components/Logo';
 import {
   createDraft,
   eraseFiling,
+  InvalidAnswers,
   NeedsReview,
   submit,
   type Documents,
@@ -56,7 +57,13 @@ export function FilingApp() {
       await work();
     } catch (e) {
       if (e instanceof NeedsReview) setReasons(e.reasons);
-      else setError((e as Error).message);
+      else if (e instanceof InvalidAnswers) {
+        const named = e.problems.map(({ path, message }) => {
+          const label = draft?.fields.find((f) => f.path === path)?.label;
+          return label ? `${label}: ${message}` : message;
+        });
+        setError(named.join(' '));
+      } else setError((e as Error).message);
     } finally {
       setBusy(false);
     }

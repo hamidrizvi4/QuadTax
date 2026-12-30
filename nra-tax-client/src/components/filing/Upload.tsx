@@ -4,14 +4,15 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, CircleAlert, FileText, Loader2, X } from 'lucide-react';
 
 import { Glass } from '@/components/Glass';
-import { readDocument, type Documents } from '@/lib/filing';
+import { readDocument, TryLater, type Documents } from '@/lib/filing';
 import { shrink } from '@/lib/shrink';
 
 export interface Upload {
   id: number;
-  name: string;
+  file: File;
   result?: Documents;
   error?: string;
+  canRetry?: boolean;
 }
 
 type Kind = 'passport' | 'i94' | 'school' | 'w2' | '1042s';
@@ -68,21 +69,23 @@ export function UploadStep({
   const input = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
 
-  async function add(files: File[]) {
-    const items = files.map((file) => ({ file, id: nextId++ }));
-    setUploads((list) => [...list, ...items.map(({ file, id }) => ({ id, name: file.name }))]);
-    await Promise.all(
-      items.map(async ({ file, id }) => {
-        let outcome: Partial<Upload>;
-        try {
-          if (file.size > 40_000_000) throw new Error('This file is too large. The limit is 15 MB.');
-          outcome = { result: await inSlot(async () => readDocument(await shrink(file))) };
-        } catch (e) {
-          outcome = { error: (e as Error).message };
-        }
-        setUploads((list) => list.map((u) => (u.id === id ? { ...u, ...outcome } : u)));
-      }),
-    );
+  const update = (next: Upload) =>
+    setUploads((list) => list.map((u) => (u.id === next.id ? next : u)));
+
+  async function read({ id, file }: Upload) {
+    update({ id, file });
+    try {
+      if (file.size > 40_000_000) throw new Error('This file is too large. The limit is 15 MB.');
+      update({ id, file, result: await inSlot(async () => readDocument(await shrink(file))) });
+    } catch (e) {
+      update({ id, file, error: (e as Error).message, canRetry: e instanceof TryLater });
+    }
+  }
+
+  function add(files: File[]) {
+    const items = files.map((file) => ({ id: nextId++, file }));
+    setUploads((list) => [...list, ...items]);
+    items.forEach(read);
   }
 
   // Dropping anywhere on the page works; missing the target should not open the PDF.
@@ -161,7 +164,7 @@ export function UploadStep({
           {uploads.length > 0 && (
             <ul className="border-t border-line px-3 py-3 sm:px-5" aria-live="polite">
               {uploads.map((u) => (
-                <UploadRow key={u.id} upload={u} hideNote={hasTravelHistory(u, uploads)} onRemove={() => setUploads((l) => l.filter((x) => x.id !== u.id))} />
+                <UploadRow key={u.id} upload={u} hideNote={hasTravelHistory(u, uploads)} onRetry={() => read(u)} onRemove={() => setUploads((l) => l.filter((x) => x.id !== u.id))} />
               ))}
             </ul>
           )}
@@ -213,10 +216,12 @@ const hasTravelHistory = (upload: Upload, all: Upload[]) =>
 function UploadRow({
   upload,
   hideNote,
+  onRetry,
   onRemove,
 }: {
   upload: Upload;
   hideNote?: boolean;
+  onRetry: () => void;
   onRemove: () => void;
 }) {
   const file = upload.result?.files?.[0];
@@ -239,14 +244,19 @@ function UploadRow({
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap gap-x-2">
           <span className="font-medium">{file?.label || (failed ? 'Not read' : 'Reading')}</span>
-          <span className="truncate text-muted">{upload.name}</span>
+          <span className="truncate text-muted">{upload.file.name}</span>
         </p>
         {note && <p className={`text-sm ${failed ? 'text-visa' : 'text-muted'}`}>{note}</p>}
       </div>
+      {upload.canRetry && (
+        <button type="button" className="btn btn-quiet min-h-9 px-4 text-sm" onClick={onRetry}>
+          Try again
+        </button>
+      )}
       <button
         type="button"
         onClick={onRemove}
-        aria-label={`Remove ${upload.name}`}
+        aria-label={`Remove ${upload.file.name}`}
         className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-muted transition-colors hover:bg-ink/5 hover:text-ink"
       >
         <X className="size-4" />

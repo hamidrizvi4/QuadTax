@@ -11,11 +11,12 @@ No LLM is used: every value is a direct copy or a deterministic conversion.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple, Type, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from src.functions.code_mapper import FJMQ_VISAS
+from src.functions.letters import lost_letters
 from src.functions.travel_days import gaps, parse_date, stays_from_events
 from src.functions.treaty_evaluator import has_treaty
 from src.intake.document_extractor import OcrResult
@@ -25,8 +26,10 @@ from src.intake.intake_schema import (
     IntakeNYContext,
     IntakePayload,
     IntakeResidency,
-    IntakeStay,
+    IntakeSchool,
 )
+
+M = TypeVar("M", bound=BaseModel)
 
 FieldKind = Literal[
     "text", "date", "country", "state", "tin", "year", "number", "yesno", "choice", "travel"
@@ -126,12 +129,25 @@ class _Values:
         self.data: Dict[str, Tuple[Any, str]] = {}
 
     def offer(self, path: str, value: Any, source: str) -> None:
-        if value not in (None, "", [], 0) and path not in self.data:
-            self.data[path] = (value, source)
+        if value in (None, "", [], 0) or path in self.data:
+            return
+        if isinstance(value, str) and lost_letters(value):
+            return  # a name in its own script; another paper may have it in Latin letters
+        self.data[path] = (value, source)
 
     def section(self, name: str) -> Dict[str, Any]:
         prefix = name + "."
         return {k[len(prefix):]: v for k, (v, _) in self.data.items() if k.startswith(prefix)}
+
+    def fill(self, model: Type[M], name: str, **more: Any) -> M:
+        """The section as ``model``. A misread value it refuses is dropped, so the filer
+        is asked for it."""
+        try:
+            return model(**self.section(name), **more)
+        except ValidationError as exc:
+            for error in exc.errors():
+                self.data.pop(f"{name}.{error['loc'][0]}", None)
+            return model(**self.section(name), **more)
 
     def source(self, path: str) -> str:
         return self.data.get(path, (None, ""))[1]
@@ -215,11 +231,11 @@ def _read_documents(docs: OcrResult, tax_year: int) -> _Values:
 
     if i94:
         stays = stays_from_events([e.model_dump() for e in i94.travel_events])
-        if not stays and i94.latest_entry_date:
+        if not stays and parse_date(i94.latest_entry_date):
             stays = [{"entry_date": i94.latest_entry_date, "exit_date": None}]
         v.offer("residency.visa_type", visa_from_class(i94.latest_class_of_admission), "I-94")
         v.offer("residency.travel", stays, "I-94")
-        entries = [s["entry_date"] for s in stays if parse_date(s["entry_date"])]
+        entries = [s["entry_date"] for s in stays]
         if entries and i94.travel_events:
             v.offer("residency.first_us_arrival_year", int(min(entries)[:4]), "I-94")
             v.offer("residency.first_us_entry_date", min(entries), "I-94")
@@ -242,12 +258,12 @@ def _in_new_york(docs: OcrResult, us_state: str) -> bool:
     )
 
 
-def _new_york(docs: OcrResult, identity: Dict[str, Any]) -> Optional[IntakeNYContext]:
-    if not (docs.w2s or docs.form_1042s) or not _in_new_york(docs, identity.get("us_state", "")):
+def _new_york(docs: OcrResult, identity: IntakeIdentity) -> Optional[IntakeNYContext]:
+    if not (docs.w2s or docs.form_1042s) or not _in_new_york(docs, identity.us_state):
         return None
-    lives_here = identity.get("us_state") == "NY"
-    days = docs.i94.days_current_year if docs.i94 else 0
-    city = str(identity.get("us_city", "")).lower()
+    lives_here = identity.us_state == "NY"
+    days = min(docs.i94.days_current_year, 366) if docs.i94 else 0
+    city = identity.us_city.lower()
     return IntakeNYContext(
         days_in_ny=days if lives_here else 0,
         has_permanent_abode_in_ny=lives_here,
@@ -260,16 +276,13 @@ def _new_york(docs: OcrResult, identity: Dict[str, Any]) -> Optional[IntakeNYCon
 def build_draft(documents: OcrResult, tax_year: int = 2025) -> Draft:
     """Prefilled intake plus everything still missing."""
     values = _read_documents(documents, tax_year)
-    identity = values.section("identity")
-    residency = values.section("residency")
-    residency["travel"] = [IntakeStay(**s) for s in residency.get("travel", [])]
+    identity = values.fill(IntakeIdentity, "identity")
     intake = IntakePayload(
-        identity=IntakeIdentity(**identity),
-        residency=IntakeResidency(tax_year=tax_year, **residency),
+        identity=identity,
+        residency=values.fill(IntakeResidency, "residency", tax_year=tax_year),
         income=IntakeIncome(),
         ny=_new_york(documents, identity),
-        school=values.section("school"),
-        fica=values.section("fica"),
+        school=values.fill(IntakeSchool, "school"),
     )
     if values.source("residency.first_us_arrival_year") == "":
         intake.residency.first_us_arrival_year = tax_year

@@ -156,6 +156,9 @@ def safe_parse(
         ExtractionConfidenceError: When secondary extraction is enabled and
             any monetary / integer field disagrees with the primary.
     """
+    if primary_client is None:
+        # Computing a return never needs a model, so the engine does not make a client itself.
+        raise RuntimeError("This step was given text to read, but no model client.")
     primary = _invoke(
         primary_client,
         model=primary_model,

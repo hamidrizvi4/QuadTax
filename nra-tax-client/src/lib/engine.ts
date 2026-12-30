@@ -3,13 +3,22 @@
 
 const BASE = process.env.QUADTAX_ENGINE_URL ?? 'http://localhost:8000/api/v1';
 
+const MB = 1024 * 1024;
+
 /** Forwards a request to the tax engine, streaming the body both ways. */
 export async function forward(req: Request, path: string): Promise<Response> {
   const key = process.env.QUADTAX_API_KEY;
   if (!key) return problem(503, 'The server is missing its engine key.');
 
+  // The engine refuses these too, but only after most of the upload has travelled.
+  const isUpload = path === '/ocr';
+  if (Number(req.headers.get('content-length')) > (isUpload ? 15.1 : 2) * MB) {
+    return problem(413, isUpload ? 'Files can be up to 15 MB.' : 'This request is too large.');
+  }
+
   const headers = new Headers({ authorization: `Bearer ${key}` });
-  // The engine limits requests per visitor, so it needs the visitor's address.
+  // The engine limits requests per visitor, so it needs the visitor's address. It
+  // believes only the part that our own proxy added (docs/operations.md).
   for (const name of ['content-type', 'x-forwarded-for']) {
     const value = req.headers.get(name);
     if (value) headers.set(name, value);
@@ -32,7 +41,7 @@ export async function forward(req: Request, path: string): Promise<Response> {
     return problem(502, 'The tax engine is not reachable. Try again in a minute.');
   }
   const out = new Headers({ 'cache-control': 'no-store' });
-  for (const name of ['content-type', 'content-disposition', 'content-length']) {
+  for (const name of ['content-type', 'content-disposition', 'content-length', 'retry-after']) {
     const value = upstream.headers.get(name);
     if (value) out.set(name, value);
   }

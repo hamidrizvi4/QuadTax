@@ -10,10 +10,12 @@ from fastapi.testclient import TestClient
 from pypdf import PdfReader
 from io import BytesIO
 
+from src.agents.l4_treaty import TreatyAgent
 from src.api import filings
 from src.api.main import app
 from src.intake.document_extractor import OcrResult
 from src.intake.prefill import build_draft
+from src.orchestrator.state import ReturnStateObject
 from tests.test_returns.filers import ANSWERS, DOCUMENTS
 
 AUTH = {"Authorization": "Bearer test-key-not-a-secret"}
@@ -164,9 +166,19 @@ def test_unsupported_tax_year_is_a_clear_400():
 
 
 def test_submit_never_calls_a_language_model():
-    with patch("src.llm_config.get_openai_client") as llm:
+    with patch("src.llm_config.ModelClient.parse") as ask:
         assert submit(payload()).status_code == 200
-    llm.assert_not_called()
+        # This text used to be sorted by the model, while other filers waited.
+        body = payload()
+        body["intake"]["income"]["income_description"] = "I help in a lab"
+        assert submit(body).status_code == 422
+    ask.assert_not_called()
+
+
+def test_the_calculation_has_no_way_to_reach_a_model():
+    with patch("src.llm_config.ModelClient.parse") as ask, pytest.raises(RuntimeError, match="no model"):
+        TreatyAgent().process_treaties("CN", "I help in a lab", ReturnStateObject())
+    ask.assert_not_called()
 
 
 def test_a_mistyped_routing_number_is_refused():

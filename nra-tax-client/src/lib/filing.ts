@@ -20,12 +20,27 @@ export class NeedsReview extends Error {
   }
 }
 
+/** Answers the engine cannot accept, with the field each problem belongs to. */
+export class InvalidAnswers extends Error {
+  constructor(public problems: { path: string; message: string }[]) {
+    super(problems.map((p) => p.message).join(' '));
+  }
+}
+
+/** Nothing is wrong with what was sent, so the same thing can work later. */
+export class TryLater extends Error {
+  /** ``seconds``: when to try again without asking; 0 leaves that to the filer. */
+  constructor(message: string, public seconds = 0) {
+    super(message);
+  }
+}
+
 async function call<T>(path: string, init: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, init);
   } catch {
-    throw new Error('No connection. Check your internet and try again.');
+    throw new TryLater('No connection. Check your internet and try again.');
   }
   if (res.ok) return res.status === 204 ? (undefined as T) : res.json();
 
@@ -35,14 +50,22 @@ async function call<T>(path: string, init: RequestInit): Promise<T> {
     const labels = detail.fields.map((f: { label: string }) => f.label).join(', ');
     throw new Error(`Still missing: ${labels}.`);
   }
-  if (res.status === 429) throw new Error('Too many requests. Wait a minute, then try again.');
+  if (res.status === 429) throw new TryLater('Too many requests. Wait a minute, then try again.');
   if (Array.isArray(detail)) {
-    // Pydantic: [{loc: [...], msg: "Value error, …"}]
-    throw new Error(
-      detail.map((d: { msg: string }) => d.msg.replace(/^Value error, /, '')).join(' '),
+    // Pydantic: [{loc: ["body", "intake", "residency", "travel", 0], msg: "Value error, …"}]
+    throw new InvalidAnswers(
+      detail.map(({ loc, msg }: { loc: (string | number)[]; msg: string }) => {
+        const row = loc.findIndex((part) => typeof part === 'number');
+        return {
+          path: loc.slice(2, row < 0 ? undefined : row).join('.'),
+          message: msg.replace(/^Value error, /, ''),
+        };
+      }),
     );
   }
-  throw new Error(typeof detail === 'string' ? detail : 'Something went wrong. Try again.');
+  const message = typeof detail === 'string' ? detail : 'Something went wrong. Try again.';
+  if (res.status > 500) throw new TryLater(message, Number(res.headers.get('retry-after')));
+  throw new Error(message);
 }
 
 const post = <T>(path: string, body: unknown) =>
@@ -52,11 +75,21 @@ const post = <T>(path: string, body: unknown) =>
     body: JSON.stringify(body),
   });
 
-export function readDocument(file: File): Promise<Documents> {
+/** Reads one paper. When many people upload at once, it waits up to a minute for its turn. */
+export async function readDocument(file: File): Promise<Documents> {
   const form = new FormData();
   form.append('file', file);
   form.append('tax_year', String(TAX_YEAR));
-  return call('/api/ocr', { method: 'POST', body: form });
+  const stop = Date.now() + 60_000;
+  for (;;) {
+    try {
+      return await call('/api/ocr', { method: 'POST', body: form });
+    } catch (e) {
+      const seconds = e instanceof TryLater ? e.seconds : 0;
+      if (!seconds || Date.now() > stop) throw e;
+      await new Promise((go) => setTimeout(go, seconds * (1 + Math.random()) * 1000));
+    }
+  }
 }
 
 export const createDraft = (documents: Documents[]) =>

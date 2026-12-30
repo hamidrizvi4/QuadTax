@@ -2,23 +2,33 @@
 
 from __future__ import annotations
 
+import threading
 from typing import List
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
+from starlette.formparsers import MultiPartParser
 
 from src.api.auth import require_api_key
-from src.api.rate_limit import OCR_RATE_LIMIT, limiter
-from src.intake.document_extractor import DocumentExtractor, OcrResult, merge_results
+from src.api.guard import MAX_UPLOAD_BYTES
+from src.api.rate_limit import OCR_RATE_LIMIT, OCR_TOTAL_LIMIT, limiter
+from src.intake.document_extractor import DocumentExtractor, OcrResult, Papers, merge_results
 from src.intake.prefill import Draft, build_draft
+from src.llm_config import ModelUnavailableError
 
 router = APIRouter(tags=["documents"], dependencies=[Depends(require_api_key)])
 
-MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+# Starlette writes uploads above this size to /tmp. Keep every allowed one in memory.
+MultiPartParser.spool_max_size = MAX_UPLOAD_BYTES + 1
+
+# FastAPI has 40 threads for all requests. Uploads wait for the model for seconds, so
+# they leave some for the filers who are finishing their return.
+_places = threading.BoundedSemaphore(30)
 
 
 @router.post("/api/v1/ocr", response_model=OcrResult)
 @limiter.limit(OCR_RATE_LIMIT)
+@limiter.limit(OCR_TOTAL_LIMIT, key_func=lambda: "everyone")
 def read_document(
     request: Request,
     file: UploadFile = File(description="PDF, JPEG, PNG or WebP. Its type is detected."),
@@ -35,11 +45,25 @@ def read_document(
         raise HTTPException(status_code=413, detail="Files can be up to 15 MB.")
     if not data:
         raise HTTPException(status_code=422, detail="This file is empty.")
-    return DocumentExtractor().read_file(data, file.filename or "document", tax_year)
+    if not _places.acquire(blocking=False):
+        # A place is free again within seconds, so the client waits and repeats by itself.
+        raise HTTPException(
+            status_code=503,
+            detail="Many people are uploading right now. Try again in a minute.",
+            headers={"Retry-After": "3"},
+        )
+    try:
+        return DocumentExtractor().read_file(data, (file.filename or "document")[:200], tax_year)
+    except ModelUnavailableError as exc:
+        raise HTTPException(
+            status_code=503, detail="The service that reads papers is busy. Try again in a minute."
+        ) from exc
+    finally:
+        _places.release()
 
 
 class DraftRequest(BaseModel):
-    documents: List[OcrResult] = Field(max_length=40, description="One result per upload.")
+    documents: List[Papers] = Field(max_length=40, description="One result per upload.")
     tax_year: int = Field(default=2025, ge=2024, le=2100)
 
 

@@ -25,18 +25,20 @@ from typing import Dict, List, Literal
 
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
-from src.api import filings
+from src.api import filings, private_logs
 from src.api.auth import _API_KEY_ENV, _PLACEHOLDER_API_KEY, require_api_key
+from src.api.guard import RequestGuard
 from src.api.ocr_endpoint import router as documents_router
 from src.api.rate_limit import SUBMIT_RATE_LIMIT, limiter
 from src.assembly.mailing_packager import MailingPackager
-from src.intake.document_extractor import OcrResult
+from src.intake.document_extractor import OcrResult, Papers
 from src.intake.intake_schema import IntakePayload
 from src.intake.mcq_router import MCQRouter
 from src.intake.prefill import missing_fields
@@ -48,16 +50,18 @@ from src.orchestrator.engine import (
 )
 
 logger = logging.getLogger(__name__)
+private_logs.install()
 
 
 def _handle_pipeline_error(exc: Exception, correlation: str) -> None:
     """Log a pipeline failure server-side and raise a generic 500.
 
     The raw exception text (which can contain file paths, stack frames, or
-    PII from the intake payload) must never reach the client. We log the full
-    detail locally and surface only an opaque correlation id.
+    PII from the intake payload) must never reach the client or the log. The log
+    gets the traceback without it (:mod:`private_logs`), the client only an opaque
+    correlation id.
     """
-    logger.exception("Pipeline failure [%s]: %s", correlation, exc)
+    logger.error("Pipeline failure [%s]", correlation, exc_info=exc)
     raise HTTPException(
         status_code=500,
         detail=f"Internal processing error. Reference: {correlation}",
@@ -133,7 +137,12 @@ app = FastAPI(
         "Reads tax and immigration documents, computes a nonresident return and "
         "generates the filled IRS and New York forms."
     ),
+    # The schema is in nra-tax-client/openapi.json; the server does not show it.
+    openapi_url=None,
 )
+
+# Added first, so it runs last: the headers below also go on what it refuses.
+app.add_middleware(RequestGuard)
 
 # CORS: origins are environment-driven so production can pin specific frontends
 # instead of the localhost dev defaults. Methods/headers are restricted to what
@@ -160,6 +169,13 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Say what is wrong and where, but do not send the filer's data back."""
+    problems = [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()]
+    return JSONResponse({"detail": problems}, status_code=422)
+
+
 @app.middleware("http")
 async def security_headers(request, call_next):
     """Add baseline security headers to every response."""
@@ -180,7 +196,7 @@ class SubmitRequest(BaseModel):
     """Inputs to ``POST /api/v1/submit``: the reviewed draft."""
 
     intake: IntakePayload
-    documents: OcrResult = Field(default_factory=OcrResult)
+    documents: Papers = Field(default_factory=OcrResult)
     force_assembly: bool = Field(
         default=False,
         description="True once the filer has read and accepted every human-review reason.",
@@ -215,8 +231,7 @@ def _health_checks() -> dict:
     api_key = os.getenv(_API_KEY_ENV)
     api_key_configured = bool(api_key) and api_key != _PLACEHOLDER_API_KEY
 
-    # src.llm_config.get_openai_client() builds a plain openai.OpenAI(),
-    # which reads OPENAI_API_KEY from the environment itself.
+    # The OpenAI library reads this variable itself (src/llm_config.py).
     llm_key_configured = bool(os.getenv("OPENAI_API_KEY"))
 
     templates_dir = _templates_dir()
@@ -360,4 +375,4 @@ def erase_filing(filing_id: str) -> Response:
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="127.0.0.1", port=8000)

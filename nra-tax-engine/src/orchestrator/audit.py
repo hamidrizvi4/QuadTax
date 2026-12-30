@@ -40,6 +40,7 @@ _AUDIT_DIR_ENV = "QUADTAX_AUDIT_DIR"
 # must never be written to the audit log in plaintext — full values are hashed
 # for tamper-detection, but the human-readable preview redacts them.
 _PII_KEYS = {
+    "identity",  # name, birth date, addresses: they explain no number on the return
     "ssn",
     "itin",
     "passport_number",
@@ -161,8 +162,9 @@ def record(
     if audit_dir:
         try:
             path = Path(audit_dir) / (filing_id or "default") / "audit.jsonl"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "a", encoding="utf-8") as f:
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            handle = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            with open(handle, "a", encoding="utf-8") as f:
                 f.write(json.dumps(entry.to_dict(), default=_json_default) + "\n")
         except OSError as exc:
             logger.warning("Failed to persist audit entry to %s: %s", audit_dir, exc)

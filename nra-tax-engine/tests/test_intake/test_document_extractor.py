@@ -17,6 +17,7 @@ from src.intake.document_extractor import (
 )
 from src.intake.mrz import parse_mrz
 from src.intake.ocr_parser import ParsedDocument, UnreadableDocumentError
+from src.llm_config import ModelUnavailableError
 
 # ICAO Doc 9303 specimen passport.
 MRZ = (
@@ -25,25 +26,13 @@ MRZ = (
 )
 
 
-class Page:
-    """A page image that reads as ``text`` when it is the right way up."""
-
-    def __init__(self, text, angle=0):
-        self.text, self.angle = text, angle
-
-    def rotate(self, angle, expand):
-        return Page(self.text, (self.angle + angle) % 360)
-
-
 @pytest.fixture(autouse=True)
 def fake_reading(monkeypatch):
-    monkeypatch.setattr(
-        module.local_ocr, "read_pages",
-        lambda pages: "\n".join("" if p.angle else p.text for p in pages),
-    )
+    """Pages in these tests are their text."""
+    monkeypatch.setattr(module.local_ocr, "read_page", lambda page: page)
 
 
-def extractor(answer, text="", error=None, angle=0):
+def extractor(answer, text="", error=None):
     """A reader whose file shows ``text`` and whose model says ``answer``."""
     client = MagicMock()
     client.beta.chat.completions.parse.return_value.choices = [
@@ -52,7 +41,7 @@ def extractor(answer, text="", error=None, angle=0):
     result = DocumentExtractor(llm_client=client)
     result.parser = MagicMock()
     result.parser.load.side_effect = error
-    result.parser.load.return_value = ParsedDocument(pages=[Page(text, angle)])
+    result.parser.load.return_value = ParsedDocument(pages=[text])
     return result, client.beta.chat.completions.parse
 
 
@@ -160,12 +149,35 @@ def test_unverified_passport_asks_for_a_check():
 def test_only_text_goes_to_the_model():
     reader, parse = extractor(W2Extracted(**GOOD_W2), text=W2_TEXT)
     reader.read_file(b"x", "w2.jpg")
-    assert parse.call_args.kwargs["messages"][1]["content"] == W2_TEXT
+    assert parse.call_args.kwargs["messages"][1]["content"] == f"--- page 1 ---\n{W2_TEXT}"
 
 
-def test_a_sideways_photo_is_turned_until_its_title_can_be_read():
-    reader, _ = extractor(W2Extracted(**GOOD_W2), text=W2_TEXT, angle=90)
-    assert reader.read_file(b"x", "IMG_1.jpg").files[0].doc_type == "w2"
+@pytest.mark.parametrize(
+    "pages,read",
+    [
+        (["Form I-20", "", ""], 1),  # its data is on page 1
+        (["", "Form W-2", "", ""], 3),  # the page with the title and the next one
+        (["", "", ""], 3),  # no title: all of them
+    ],
+)
+def test_only_pages_with_data_are_read(pages, read):
+    doc = ParsedDocument(pages=list(pages))
+    module._read_locally(doc)
+    assert doc.text.count("--- page") == read
+
+
+def test_reading_stops_after_a_while(monkeypatch):
+    monkeypatch.setattr(module, "_READING_SECONDS", -1)
+    doc = ParsedDocument(pages=["", "", ""])
+    module._read_locally(doc)
+    assert doc.text.count("--- page") == 1
+
+
+@pytest.mark.parametrize("wages", [float("nan"), float("inf"), -5, 1e300])
+def test_an_impossible_answer_of_the_model_is_not_used(wages):
+    reader, _ = extractor(W2Extracted(**{**GOOD_W2, "box_1_wages": wages}), text=W2_TEXT)
+    result = reader.read_file(b"x", "w2.pdf")
+    assert not result.w2s and result.files[0].status == "failed"
 
 
 def test_an_amount_that_is_not_on_the_paper_is_flagged():
@@ -186,6 +198,22 @@ def test_a_printed_amount_the_model_left_out_is_asked_for_again():
     assert result.w2s[0].box_17_state_income_tax == 640
     assert result.files[0].status == "ok"
     assert "640.00" in parse.call_args.kwargs["messages"][0]["content"]
+
+
+def test_the_first_reading_counts_when_the_second_look_fails():
+    reader, parse = extractor(None, text=W2_TEXT + "\n[400,500] 640.00")
+    reply = MagicMock(choices=[MagicMock(message=MagicMock(parsed=W2Extracted(**GOOD_W2)))])
+    parse.side_effect = [reply, ModelUnavailableError()]
+    result = reader.read_file(b"x", "w2.pdf")
+    assert result.w2s[0].box_1_wages == 18000
+    assert result.files[0].status == "check" and "$640.00" in result.files[0].messages[0]
+
+
+def test_a_busy_provider_is_not_blamed_on_the_paper():
+    reader, parse = extractor(None, text=W2_TEXT)
+    parse.side_effect = ModelUnavailableError()
+    with pytest.raises(ModelUnavailableError):
+        reader.read_file(b"x", "w2.pdf")
 
 
 def test_an_amount_left_out_twice_is_shown_to_the_filer():
