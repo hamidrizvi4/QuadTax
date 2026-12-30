@@ -28,9 +28,11 @@ from src.agents.l8_fica import FicaAgent
 from src.agents.l9_ny import NYAgent
 from src.assembly.form_populator import FormPopulator
 from src.database.tax_year import load_year, supported_years
+from src.assembly.forms.schedule_oi import TRAVEL_ROWS
 from src.functions import estimated_tax_penalty as etp_module
 from src.functions import itin_eligibility as itin_module
 from src.functions.amt_calculator import AMTCalculator
+from src.functions.travel_days import stays_in_year
 from src.intake.document_extractor import OcrResult
 from src.orchestrator import validators as validators_module
 from src.orchestrator.audit import record as audit_record
@@ -276,6 +278,34 @@ class TaxEngine:
                 "Add Schedule 1 (Form 1040) by hand: QuadTax does not have this form yet. "
                 f"Write your name and SSN/ITIN, enter {amount} on lines 8r, 9 and 10, and place "
                 "it right behind Form 1040-NR. Your 1040-NR line 8 already includes it."
+            )
+
+        # Schedule OI item G has room for eight trips.
+        extra = stays_in_year(state.residency.travel, state.tax_year)[TRAVEL_ROWS:]
+        if extra:
+            trips = "; ".join(f"{s['entry_date']} to {s.get('exit_date') or 'now'}" for s in extra)
+            state.notices.append(
+                f"Schedule OI item G has room for {TRAVEL_ROWS} trips and you made more. Add a "
+                f"page with your name and SSN/ITIN that lists the rest: {trips}."
+            )
+
+        first_year = state.tax_year - state.residency.years_in_exempt_status + 1
+        earlier = [s for s in state.residency.travel if s["entry_date"][:4] < str(first_year)]
+        if earlier and state.residency.is_exempt_individual:
+            state.notices.append(
+                f"Your trips start in {earlier[0]['entry_date'][:4]}, but you gave {first_year} as "
+                "your first year on a student or exchange visa. That is right if you came on "
+                "another visa before, for example as a tourist. If not, correct the year: it "
+                "decides whether you are a nonresident."
+            )
+
+        gap = state.income.school_treaty_exempt - state.tax.line_1k_treaty_exempt
+        if gap >= 1:
+            state.notices.append(
+                f"Your 1042-S treats ${state.income.school_treaty_exempt:,.0f} as tax-free under "
+                f"a treaty. The treaty rules we have for you exempt "
+                f"${state.tax.line_1k_treaty_exempt:,.0f}, so the rest is taxed here. Ask your "
+                "school which treaty article it used before you mail this return."
             )
 
     def run_full_pipeline(

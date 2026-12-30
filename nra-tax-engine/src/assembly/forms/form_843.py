@@ -95,9 +95,10 @@ left blank rather than fabricated):
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable, List
 
 from src.assembly.forms._common import mailing_address
+from src.orchestrator.state import FicaEmployer
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
@@ -120,11 +121,37 @@ def _fmt_money(value) -> str:
     return "" if rounded == 0 else str(rounded)
 
 
+def claims(state: "ReturnStateObject") -> List[FicaEmployer]:
+    """The employers to claim from. Each gets its own Form 843 and its own Form 8316,
+    because each must first be asked for the money and each has its own EIN."""
+    fica, income = state.fica, state.income
+    return income.fica_employers or [
+        FicaEmployer(
+            name=income.employer_name,
+            ein=income.employer_ein,
+            address=income.employer_address,
+            ss_withheld=fica.incorrect_ss_withheld,
+            medicare_withheld=fica.incorrect_medicare_withheld,
+        )
+    ]
+
+
+def one_per_claim(state: "ReturnStateObject", build: Callable[..., dict]) -> dict:
+    """The field map for one employer, or ``{"rows": [...]}`` for several."""
+    maps = [build(state, employer) for employer in claims(state)]
+    return maps[0] if len(maps) == 1 else {"rows": maps}
+
+
 def compute_field_map(state: "ReturnStateObject") -> dict:
+    return one_per_claim(state, _claim)
+
+
+def _claim(state: "ReturnStateObject", employer: FicaEmployer) -> dict:
     ident = state.identity
     fica = state.fica
-
-    total_amount = float(fica.incorrect_ss_withheld) + float(fica.incorrect_medicare_withheld)
+    ss, medicare = employer.ss_withheld, employer.medicare_withheld
+    total_amount = ss + medicare
+    name = f"my employer, {employer.name}," if employer.name else "my employer"
 
     if fica.has_form_8316:
         evidence = (
@@ -141,10 +168,10 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         (
             f"I was a nonresident alien on a {visa} visa during {state.tax_year}. Under Internal "
             "Revenue Code section 3121(b)(19) my wages were exempt from Social Security and "
-            "Medicare taxes, but my employer withheld them.",
+            f"Medicare taxes, but {name} withheld them.",
             "How I computed the amount on line 2, from my Form W-2:",
-            f"Social Security tax withheld (box 4): ${float(fica.incorrect_ss_withheld):,.2f}",
-            f"Medicare tax withheld (box 6): ${float(fica.incorrect_medicare_withheld):,.2f}",
+            f"Social Security tax withheld (box 4): ${ss:,.2f}",
+            f"Medicare tax withheld (box 6): ${medicare:,.2f}",
             f"Total: ${total_amount:,.2f}",
             evidence,
             "Copies of my Form W-2, visa, Form I-94 and Form I-20 or DS-2019 are attached.",
@@ -180,13 +207,13 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         # Line 5 return type: item d — Form 941 (the employer's quarterly
         # return on which the erroneous FICA withholding was reported).
         "line_5_return_type_941": True,
-        "line_5_employer_ein": state.income.employer_ein,
+        "line_5_employer_ein": employer.ein,
         # Line 3 (payment dates) stays blank: a W-2 only has annual totals.
         # Line 6 asks for the section a *penalty* is based on, so it stays blank too.
         # Line 7: "None of the above reasons apply".
         "line_7_none_of_the_above": True,
         "line_8_explanation": explanation,
         "signature_phone": ident.daytime_phone,
-        "_ss_amount": float(fica.incorrect_ss_withheld),
-        "_medicare_amount": float(fica.incorrect_medicare_withheld),
+        "_ss_amount": ss,
+        "_medicare_amount": medicare,
     }

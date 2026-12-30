@@ -137,6 +137,12 @@ class NYTaxCalculator:
                 return _d(row["credit"])
         return ZERO
 
+    def standard_deduction_for(self, filing_status: str, is_dependent: bool = False) -> Decimal:
+        key = filing_status if filing_status in self.standard_deduction else "single"
+        if key == "single" and is_dependent:
+            key = "single_dependent"
+        return _d(self.standard_deduction.get(key, 8000))
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -175,10 +181,9 @@ class NYTaxCalculator:
 
         result.ny_agi = _d(federal_agi)
 
-        sd_key = filing_status if filing_status in self.standard_deduction else "single"
-        if sd_key == "single" and can_be_claimed_as_dependent:
-            sd_key = "single_dependent"
-        result.ny_standard_deduction = _d(self.standard_deduction.get(sd_key, 8000))
+        result.ny_standard_deduction = self.standard_deduction_for(
+            filing_status, can_be_claimed_as_dependent
+        )
         if _d(itemized_deduction) > result.ny_standard_deduction:
             result.ny_standard_deduction = _d(itemized_deduction)
             result.ny_deduction_type = "itemized"

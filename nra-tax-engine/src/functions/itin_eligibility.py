@@ -112,6 +112,6 @@ def evaluate(
         explanation=(
             "Filer has no SSN or existing ITIN; first-time Form W-7 application "
             "required. Attach W-7 to the front of the 1040-NR and mail to Austin "
-            "ITIN Operations (PO Box 149342, Austin TX 73301-9342)."
+            "ITIN Operations (PO Box 149342, Austin TX 78714-9342)."
         ),
     )

@@ -48,7 +48,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from src.assembly.forms._common import full_name
+from src.assembly.forms._common import full_name, join_nonempty
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
@@ -101,7 +101,7 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
     # NY briefly with no living quarters there has days_in_ny > 0 but
     # abode_months_in_year == 0 and must NOT get an address row here.
     if int(ny.abode_months_in_year) > 0:
-        field_map["address_1"] = ident.us_address_line1
+        field_map["address_1"] = join_nonempty(ident.us_address_line1, ident.us_address_line2)
         field_map["city_1"] = ident.us_city
         field_map["zip_1"] = ident.us_zip
         # Column E ("living quarters still maintained for/by you") has no

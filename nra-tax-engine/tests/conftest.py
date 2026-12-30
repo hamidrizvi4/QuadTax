@@ -20,6 +20,16 @@ os.environ.setdefault("OPENAI_API_KEY", "sk-test-not-a-real-key")
 
 
 @pytest.fixture(autouse=True)
+def _fresh_rate_limits():
+    """All tests come from one address, so they would share one filer's quota."""
+    from src.api.rate_limit import limiter
+
+    limiter.reset()
+    yield
+    limiter.reset()
+
+
+@pytest.fixture(autouse=True)
 def _reset_llm_extraction_caches():
     """Clear the module-level LLM extraction caches around every test.
 

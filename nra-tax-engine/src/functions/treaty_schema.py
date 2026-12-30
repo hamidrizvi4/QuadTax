@@ -82,6 +82,13 @@ class TreatyArticle(BaseModel):
         ge=0.0,
         description="Per-year dollar cap on exempt amount. None = unlimited.",
     )
+    all_or_nothing: bool = Field(
+        default=False,
+        description=(
+            "True when income above max_dollar_cap loses the whole exemption, "
+            "e.g. Canada XV: pay over $10,000 is taxable from the first dollar."
+        ),
+    )
     max_year_cap: Optional[int] = Field(
         default=None,
         ge=0,

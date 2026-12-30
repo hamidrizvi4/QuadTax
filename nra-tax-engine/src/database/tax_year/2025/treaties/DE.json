@@ -24,11 +24,11 @@
       "source_restriction": "us_source_only",
       "saving_clause_exception": false,
       "saving_clause_exception_cite": null,
-      "pub901_table_ref": "Table 2, Germany",
-      "note": "$9,000/yr study & training compensation, max 4 years from arrival."
+      "pub901_table_ref": "Table 2",
+      "note": "Pay for work during study: up to $9,000 a year, first 4 years."
     },
     {
-      "article_id": "20(2)",
+      "article_id": "20(3)",
       "category": "scholarship_fellowship",
       "covered_visas": [
         "F-1",
@@ -39,16 +39,15 @@
       "max_dollar_cap": null,
       "max_year_cap": null,
       "year_counting_rule": "none",
-      "source_restriction": "foreign_source_only",
+      "source_restriction": "any_source",
       "saving_clause_exception": false,
       "saving_clause_exception_cite": null,
-      "pub901_table_ref": "Table 3, Germany",
-      "note": "Foreign-source scholarship/fellowship grants exempt."
+      "pub901_table_ref": "Table 2",
+      "note": "Scholarship or fellowship grant, no year limit."
     }
   ],
   "notes": [
-    "AUDIT 2025-05-19: Verified Article 20(4) ($9,000 student/trainee compensation, max 4 taxable years) and Article 20(2) (foreign-source scholarships) against IRS Pub 901 Tables 2 & 3 (Germany) and US-Germany Income Tax Convention Article 20. Fixed two seed bugs found during audit: duplicate 'J-1' in covered_visas list, and treaty_effective_date corrected from 1989-08-21 to 1989-08-29 (entry into force per the protocol of exchange of instruments of ratification).",
-    "The 4-year window runs from the first arrival in the US in student/trainee status, not from F-1 issuance — common confusion point."
+    "Student pay and scholarship rules follow IRS Publication 4011 (treaty tables for income codes 16 and 20), IRS Tax Treaty Table 2 and the country text in Publication 901 (Rev. 9-2024)."
   ],
   "verified_against_pub901": true
 }

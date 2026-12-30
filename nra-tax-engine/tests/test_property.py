@@ -72,10 +72,12 @@ def test_marginal_bracket_below_max_rate(eci):
 @settings(max_examples=50, deadline=None)
 @given(rate=fdap_rate, fdap=money)
 def test_fdap_tax_is_exact_rate(rate, fdap):
-    """FDAP tax exactly equals rate × amount (rounded)."""
+    """FDAP tax equals rate × amount to the nearest dollar; 50 cents round up."""
     calc = TaxCalculator(tax_year=2025, filing_status="single")
     r = calc.calculate_tax_liability(0.0, fdap, rate)
-    assert r["fdap_tax_liability"] == pytest.approx(round(rate * fdap), abs=0.5)
+    # Within half a dollar, and never the lower dollar when it is exactly half.
+    assert -0.5 < rate * fdap - r["fdap_tax_liability"] + 1e-6 <= 0.5 + 2e-6
+    assert calc.calculate_tax_liability(0.0, 5.0, 0.10)["fdap_tax_liability"] == 1
 
 
 # ---------------------------------------------------------------------------

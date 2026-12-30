@@ -32,6 +32,7 @@ from pypdf.generic import NameObject, NumberObject
 from src.assembly.form_list import forms_to_file
 from src.assembly.forms import FORM_REGISTRY
 from src.assembly.text_fit import FieldText, text_boxes
+from src.functions.letters import printable
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
@@ -127,7 +128,7 @@ class FormPopulator:
                 if not rows:
                     continue
                 for i, row in enumerate(rows, start=1):
-                    row_stem = f"{stem}_{i}" if len(rows) > 1 else stem
+                    row_stem = f"{stem}_{i:02d}" if len(rows) > 1 else stem
                     generated.append(
                         self._write_one_form(
                             row, row_stem, form_name, template_path, remap, out_path
@@ -181,7 +182,8 @@ class FormPopulator:
         """Filename prefix. The name is user input: only word characters survive,
         so it can never add a path separator."""
         ident = state.identity
-        return re.sub(r"[^\w-]+", "_", f"{ident.first_name}_{ident.last_name}").strip("_") or "filer"
+        name = re.sub(r"[^\w-]+", "_", printable(f"{ident.first_name}_{ident.last_name}"))
+        return name.strip("_")[:60] or "filer"
 
     def _load_remap(self, stem: str) -> Dict[str, str]:
         """Load the human-key -> AcroForm-field-name remap for a form stem.
@@ -250,7 +252,7 @@ class FormPopulator:
                 # populator (e.g. a multi-way radio group like Form 8316's
                 # Yes/No/Do-Not-Know questions) — pass it through as-is.
                 return str(value)
-            text = _fmt_value(value)
+            text = printable(_fmt_value(value))
             return boxes[acro_name].fit(text) if acro_name in boxes else text
 
         # AcroForm fill — translate keys via the remap, pypdf wants strings.

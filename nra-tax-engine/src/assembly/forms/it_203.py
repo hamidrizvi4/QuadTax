@@ -24,7 +24,7 @@ A nonresident prints ``NR`` for county and school district and gives the
 permanent home outside New York (IT-203-I).
 
 Fields with no backing intake data (Yonkers-living-quarters months, part-year
-NYS move date/residency detail, dependents chart, third-party designee, paid
+NYS move date/residency detail, dependents chart, paid
 preparer section, MCTMT net-earnings base and tax (lines 52b-52f), spouse's
 occupation/date-of-birth, "other penalties and interest" (line 72),
 foreign-account-for-refund/EFW checkbox) are deliberately left unmapped
@@ -40,9 +40,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from src.assembly.forms._common import full_name, yes_no
+from src.assembly.forms._common import foreign_address, full_name, mailing_address, yes_no
+from src.assembly.forms._common import join_nonempty
 from src.assembly.forms._common import money as _fmt_money
-from src.database.countries import country_name
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
@@ -99,6 +99,8 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
     is_nonresident = ny.residency_status == "nonresident"
     # Domicile: the filer's home country unless they moved to NY for good.
     has_foreign_home = is_nonresident and bool(ident.foreign_address_line1)
+    mail = mailing_address(ident)
+    home = foreign_address(ident) if has_foreign_home else mail
     foreign_account_yes, foreign_account_no = yes_no(
         state.declarations.foreign_financial_account
     )
@@ -132,23 +134,21 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         "your_last_name": ident.last_name,
         "your_dob": _fmt_mmddyyyy(ident.date_of_birth),
         "your_ssn": ident.primary_tin,
-        "mailing_address": ident.us_address_line1,
-        "apartment_number_1": ident.us_address_line2,
-        "city_1": ident.us_city,
-        "state_1": ident.us_state,
-        "zip_1": ident.us_zip,
+        # The form has no province box: IT-203-I wants it next to the city.
+        "mailing_address": mail["line1"],
+        "apartment_number_1": mail["line2"],
+        "city_1": join_nonempty(mail["city"], mail["province"]),
+        "state_1": mail["state"],
+        "zip_1": mail["zip"] or mail["postal_code"],
+        "country_1": mail["country"],
         "county_of_residence": "NR" if is_nonresident else "",
         "school_district_name": "NR" if is_nonresident else "",
-        "permanent_home_address": (
-            ident.foreign_address_line1 if has_foreign_home else ident.us_address_line1
-        ),
-        "apartment_number_2": (
-            ident.foreign_address_line2 if has_foreign_home else ident.us_address_line2
-        ),
-        "city_2": ident.foreign_city if has_foreign_home else ident.us_city,
-        "state_2": "" if has_foreign_home else ident.us_state,
-        "zip_2": ident.foreign_postal_code if has_foreign_home else ident.us_zip,
-        "country_2": country_name(ident.foreign_country) if has_foreign_home else "",
+        "permanent_home_address": home["line1"],
+        "apartment_number_2": home["line2"],
+        "city_2": join_nonempty(home["city"], home["province"]),
+        "state_2": home["state"],
+        "zip_2": home["zip"] or home["postal_code"],
+        "country_2": home["country"],
         "filing_status": filing_status_state,
         # Item B — did you itemize on the FEDERAL return?
         "item_b_itemized": "/yes" if float(sch_a.get("total", 0.0)) > 0 else "/no",
@@ -168,6 +168,8 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         "item_d2_yonkers_home": "/yes" if yonkers_home else "/no",
         "item_d2_yonkers_work": "" if yonkers_home else "/yes" if yonkers_job else "/no",
         "item_h_living_quarters": "/yes" if ny.abode_months_in_year > 0 else "/no",
+        # QuadTax is never the third-party designee, as on Form 1040-NR.
+        "third_party_designee": "/no",
         "signature_occupation": ident.occupation,
         # Signature-block contact info (page 4). IT-203 splits the phone
         # number into a separate area-code box, unlike the federal 1040-NR's

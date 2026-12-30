@@ -11,14 +11,13 @@ New York runs its own residency test under NY Tax Law §605:
     3. **Part-year** when the filer moved into or out of NY during the year.
     4. **Nonresident** otherwise — the default for most F-1 students.
 
-NY does NOT honor federal tax treaties (NY Pub 88, IT-203-I instructions).
-Treaty-exempt income at the federal level is added back to NY taxable income.
+This test decides residency only. Income a US treaty exempts never enters federal
+AGI, where the New York return starts, so New York does not tax it either.
 
 References:
     * NY Tax Law §605
     * 20 NYCRR 105.20
     * Matter of Petition of Knight (NY DTA 2002) — student dorm exclusion
-    * NY Publication 88 — Federal Modifications
 """
 
 from __future__ import annotations

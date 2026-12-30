@@ -1,10 +1,11 @@
-"""Five fictional filers: what their documents say, and what they answer.
+"""Fictional filers: what their documents say, and what they answer.
 
 ``documents.json`` holds the extraction result of synthetic W-2s, 1042-Ss,
 passports, I-94s and I-20s; the answers are what the app asks because no
 document contains it.
 """
 
+import copy
 import json
 from pathlib import Path
 
@@ -48,8 +49,7 @@ ANSWERS = {
             "foreign_postal_code": "72488",
             "spouse_first_name": "Annika",
             "spouse_last_name": "von Hohenzollern-Sigmaringen",
-            "visa_number": "20254711",
-            "visa_expiration": "2027-06-30",
+            "ssn": "123456789",
         },
         "extras": {"was_married_on_last_day": True},
         "ny": {"has_permanent_abode_in_ny": True, "abode_months_in_year": 9},
@@ -82,6 +82,89 @@ ANSWERS = {
     },
 }
 
+
+
+def _like(filer, documents, answers):
+    """Another filer's papers and answers with some of them replaced."""
+    identity = {**ANSWERS[filer]["identity"], **answers.pop("identity", {})}
+    return (
+        {**copy.deepcopy(DOCUMENTS[filer]), **documents},
+        {**copy.deepcopy(ANSWERS[filer]), **answers, "identity": identity},
+    )
+
+
+_W2 = DOCUMENTS["india_fica"]["w2s"][0]
+_GRANT = DOCUMENTS["india_fica"]["form_1042s"][0]
+_NO_FICA = {"box_3_ss_wages": 0, "box_4_ss_withheld": 0,
+            "box_5_medicare_wages": 0, "box_6_medicare_withheld": 0}
+
+# Campus job in New York, summer job in California. Only the second employer withheld
+# Social Security and Medicare tax.
+DOCUMENTS["two_states"], ANSWERS["two_states"] = _like("india_fica", {
+    "form_1042s": [],
+    "w2s": [
+        {**_W2, **_NO_FICA, "employer_name": "NEW YORK UNIVERSITY", "employer_ein": "135562308",
+         "box_1_wages": 30000, "box_2_fed_withholding": 2000, "box_17_state_income_tax": 1200},
+        {**_W2, "employer_name": "PACIFIC SOFTWARE INC", "employer_ein": "941234567",
+         "employer_address": "1 Market Street, San Francisco, CA 94105", "employer_state": "CA",
+         "box_1_wages": 20000, "box_2_fed_withholding": 1500,
+         "box_4_ss_withheld": 1240, "box_6_medicare_withheld": 290,
+         "box_15_state": "CA", "box_17_state_income_tax": 700},
+    ],
+}, {})
+
+# Letters the form fonts lack, two employers that withheld FICA, more trips than fit.
+DOCUMENTS["hard_names"], ANSWERS["hard_names"] = _like("india_fica", {
+    "w2s": [
+        {**_W2, "employer_name": "MEMORIAL CANCER CENTER FOR ADVANCED BIOMEDICAL RESEARCH",
+         "box_1_wages": 12345.67, "box_2_fed_withholding": 987.65,
+         "box_4_ss_withheld": 765.43, "box_6_medicare_withheld": 179.01,
+         "box_17_state_income_tax": 456.78},
+        {**_W2, "employer_name": "SECOND EMPLOYER LLC", "employer_ein": "222333444",
+         "box_1_wages": 8000.5, "box_2_fed_withholding": 400.49,
+         "box_4_ss_withheld": 496.03, "box_6_medicare_withheld": 116.01,
+         "box_17_state_income_tax": 200.5},
+    ],
+}, {
+    "identity": {
+        "first_name": "Venkatanarasimharajuvaripeta José-María",
+        "last_name": "Śrīnivāsan-O’Connor Wałęsa-Müller",
+        "foreign_city": "Thiruvananthapuram",
+        "foreign_state_province": "Kerala",
+    },
+    "residency": {"travel": [
+        {"entry_date": entry, "exit_date": exit_}
+        for entry, exit_ in (
+            ("2023-08-10", "2024-12-18"), ("2025-01-04", "2025-02-10"),
+            ("2025-02-16", "2025-03-14"), ("2025-03-22", "2025-04-18"),
+            ("2025-04-25", "2025-05-16"), ("2025-06-08", "2025-07-03"),
+            ("2025-07-10", "2025-08-01"), ("2025-08-20", "2025-09-10"),
+            ("2025-09-20", "2025-10-10"), ("2025-10-20", None),
+        )
+    ]},
+})
+
+# No job, so no SSN: a tax-free research grant and some dividends.
+DOCUMENTS["germany_grant"], ANSWERS["germany_grant"] = _like("germany_researcher", {
+    "w2s": [],
+    "form_1042s": [
+        {**_GRANT, "income_code": 16, "gross_income": 12000, "exemption_code": "04",
+         "fed_withheld": 0, "total_withholding_credit": 0, "withholding_agent_state": "NY",
+         "recipient_name": "", "recipient_us_tin": "", "recipient_country_code": "DE"},
+    ],
+}, {
+    "identity": {
+        "ssn": "",
+        "us_address_line1": "1200 Amsterdam Avenue",
+        "us_address_line2": "Apartment 1407B",
+        "us_city": "New York",
+        "us_state": "NY",
+        "us_zip": "10027",
+        "visa_number": "20254711",
+        "visa_expiration": "2027-06-30",
+    },
+})
+
 # The engine does not know Germany's teacher/researcher article and stops; the
-# test overrides that to check the forms of a filer without SSN.
-FORCED = {"germany_researcher"}
+# test overrides that to check the forms.
+FORCED = {"germany_researcher", "germany_grant"}

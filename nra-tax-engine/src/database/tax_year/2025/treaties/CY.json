@@ -24,12 +24,30 @@
       "source_restriction": "us_source_only",
       "saving_clause_exception": false,
       "saving_clause_exception_cite": null,
-      "pub901_table_ref": "Table 2, Cyprus",
-      "note": null
+      "pub901_table_ref": "Table 2",
+      "note": "Pay for work during study: up to $2,000 a year, first 5 years."
+    },
+    {
+      "article_id": "21(1)",
+      "category": "scholarship_fellowship",
+      "covered_visas": [
+        "F-1",
+        "J-1",
+        "M-1",
+        "Q-1"
+      ],
+      "max_dollar_cap": null,
+      "max_year_cap": 5,
+      "year_counting_rule": "from_first_arrival",
+      "source_restriction": "any_source",
+      "saving_clause_exception": false,
+      "saving_clause_exception_cite": null,
+      "pub901_table_ref": "Table 2",
+      "note": "Scholarship or fellowship grant, first 5 years."
     }
   ],
   "notes": [
-    "AUDIT 2025-05-19: Verified Article 21(1) ($2,000 / 5 years) against IRS Pub 901 Table 2 (Cyprus) and US-Cyprus Income Tax Convention (1984) Article 21."
+    "Student pay and scholarship rules follow IRS Publication 4011 (treaty tables for income codes 16 and 20), IRS Tax Treaty Table 2 and the country text in Publication 901 (Rev. 9-2024)."
   ],
   "verified_against_pub901": true
 }

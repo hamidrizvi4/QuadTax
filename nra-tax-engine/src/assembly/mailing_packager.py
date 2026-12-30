@@ -2,8 +2,8 @@
 
 Produces three deliverables for the typical NRA student:
 
-1. ``packet_federal.pdf`` — 1040-NR and all federal attachments in
-   IRS Pub 519 Ch 8 assembly order. Includes a Markdown cover sheet
+1. ``packet_federal.pdf`` — 1040-NR and all federal attachments, ordered by
+   the Attachment Sequence No. printed on each. Includes a Markdown cover sheet
    listing every enclosed form and the correct mailing address based on
    whether the filer has a balance due, a W-7 application, or just a
    refund.
@@ -30,6 +30,7 @@ from pypdf import PdfReader, PdfWriter
 
 from src.assembly.flatten import flatten_page
 from src.assembly.form_list import forms_to_file
+from src.assembly.forms.form_843 import claims
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
@@ -37,22 +38,22 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-# Pub 519 Ch 8 mailing order for the federal packet. Forms not present in
-# ``forms_required`` are simply skipped.
+# The IRS wants attachments in the order of the "Attachment Sequence No." in the
+# upper right corner of each form (in the comments). Forms the filer does not need
+# are skipped.
 FEDERAL_ASSEMBLY_ORDER: List[str] = [
+    "W-7",  # "Attach Form W-7 to the front of your tax return" (Form W-7 instructions)
     "1040-NR",
-    "Schedule-1",
-    "Schedule-2",
-    "Schedule-3",
-    "Schedule-NEC",
-    "Schedule-OI",
-    "Schedule-A",
-    "Schedule-P",
-    "6251",
-    "8833",
-    "8843",
-    "2210",
-    "W-7",  # When attached, mails with 1040-NR but routes to ITIN Operations.
+    "Schedule-1",  # 01
+    "Schedule-2",  # 02
+    "Schedule-3",  # 03
+    "2210",  # 06
+    "Schedule-A",  # 7A
+    "Schedule-NEC",  # 7B
+    "Schedule-OI",  # 7C
+    "6251",  # 32
+    "8843",  # 102
+    "8833",  # 150
 ]
 
 # NY packet assembly order. Note: NY does NOT mix with federal forms.
@@ -174,7 +175,7 @@ class MailingPackager:
         forms_dir: Path,
         output_dir: Path,
     ) -> PacketManifest:
-        # Pub 519 Ch 8 order. Form 843 mails separately — see the FICA packet.
+        # Form 843 mails separately — see the FICA packet.
         present = set(forms_to_file(state))
         only_8843 = present == {"8843"}
         ordered = [f for f in FEDERAL_ASSEMBLY_ORDER if f in present]
@@ -292,6 +293,8 @@ class MailingPackager:
 
         address = self.addresses["federal"]["form_843_fica_refund"]
         fica_forms = ["843", "8316"] if "8316" in state.forms_required else ["843"]
+        employers = [e.name or "your employer" for e in claims(state)]
+        several = len(employers) > 1
         packet = PacketManifest(
             name="fica_843",
             forms_in_order=fica_forms,
@@ -303,9 +306,16 @@ class MailingPackager:
                 + float(state.fica.incorrect_medicare_withheld)
             ),
             checklist=[
+                *(
+                    [f"This packet holds {len(employers)} claims, one for each employer that "
+                     f"withheld the tax: {'; '.join(employers)}. Each is a Form 843 followed by "
+                     "its own Form 8316. Leave out any employer that pays you back."]
+                    if several
+                    else []
+                ),
                 "Ask your employer for the refund first. File this claim only if they refuse "
                 "or do not answer.",
-                "Sign and date Form 843.",
+                "Sign and date every Form 843." if several else "Sign and date Form 843.",
                 "**Form 8316 is included in this packet, pre-filled** — sign and date it. It "
                 "is your own certification that your employer has not refunded the tax, not "
                 "a statement from them.",
@@ -315,7 +325,9 @@ class MailingPackager:
                 "Mail this claim SEPARATELY from your 1040-NR — do NOT bundle.",
             ],
         )
-        pdf_path = self._merge_pdfs(forms_dir, fica_forms, output_dir / "packet_843.pdf")
+        pdf_path = self._merge_pdfs(
+            forms_dir, fica_forms, output_dir / "packet_843.pdf", by_copy=True
+        )
         if pdf_path is not None:
             packet.pdf_output = str(pdf_path)
         else:
@@ -347,14 +359,19 @@ class MailingPackager:
         forms_dir: Path,
         ordered_forms: List[str],
         output_path: Path,
+        by_copy: bool = False,
     ) -> Optional[Path]:
-        """Merge the form PDFs into one packet; None unless every form has a PDF."""
+        """Merge the form PDFs into one packet; None unless every form has a PDF.
+
+        ``by_copy`` puts the first copy of every form before the second copies, so
+        that each employer's Form 843 is followed by its own Form 8316.
+        """
         writer = PdfWriter()
-        for form in ordered_forms:
-            pdfs = sorted(forms_dir.glob(f"*_{form}.pdf"))
-            if not pdfs:
-                return None
-            for pdf in pdfs:
+        files = [sorted(forms_dir.glob(f"*_{form}.pdf")) for form in ordered_forms]
+        if not all(files):
+            return None
+        for copies in zip(*files) if by_copy else files:
+            for pdf in copies:
                 for page in PdfReader(str(pdf)).pages:
                     flatten_page(writer, writer.add_page(page))
         if not writer.pages:
@@ -421,7 +438,7 @@ class MailingPackager:
             f"**Taxpayer ID:** {tin}\n  \n"
             f"{money_line}\n\n"
             f"## Mail to\n\n{addr_lines}\n\n"
-            f"## Enclosed forms (in Pub 519 Ch 8 assembly order)\n\n{forms_list}\n\n"
+            f"## Enclosed forms, in mailing order\n\n{forms_list}\n\n"
             f"## Before mailing\n\n"
             f"{checklist}\n"
             f"- Make a complete photocopy for your records.\n"
@@ -450,8 +467,14 @@ def _federal_checklist(
         )
     if has_w7:
         items.append(
-            "Attach **Form W-7** with original (or certified-copy) identity documents. The whole "
-            "packet mails to the ITIN Operations address shown here, NOT the regular address."
+            "Sign **Form W-7** too. It stays on top of the return, with your original passport "
+            "(or a certified copy). The whole packet mails to the ITIN Operations address shown "
+            "here, NOT the regular address."
+        )
+        items.append(
+            "Ask your school's international office for a letter that says you are here only to "
+            "study and will not work. The IRS accepts it instead of a refusal letter from the "
+            "Social Security Administration."
         )
     return items
 

@@ -14,7 +14,7 @@ rounded to whole dollars HERE, once, so the printed lines always add up:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Tuple
 
 from src.database.tax_year import load_year
 from src.functions.sch_a_nra import choose_deduction, compute_sch_a_nra
@@ -43,6 +43,20 @@ def is_india_standard_deduction(benefit: dict) -> bool:
     return benefit.get("country_iso2") == "IN" and benefit.get("article_id") == "21(2)"
 
 
+def treaty_exemptions(state: "ReturnStateObject") -> Tuple[float, float]:
+    """(exempt compensation, exempt scholarship) over all applied treaty articles."""
+    compensation = scholarship = 0.0
+    for benefit in state.treaty.applied_benefits:
+        exempt = max(0.0, float(benefit.get("exempt_amount", 0.0) or 0.0))
+        if is_india_standard_deduction(benefit):
+            continue
+        if benefit.get("category") in COMPENSATION_TREATY_CATEGORIES:
+            compensation += exempt
+        elif benefit.get("category") in SCHOLARSHIP_TREATY_CATEGORIES:
+            scholarship += exempt
+    return compensation, scholarship
+
+
 def _whole(value) -> float:
     return float(round_dollar(value))
 
@@ -56,19 +70,11 @@ class TaxCalculationAgent:
         tax = current_state.tax
 
         # --- 1. Treaty exemptions, by the kind of income they cover --------
-        india_standard_deduction = False
-        exempt_compensation = 0.0
-        exempt_scholarship = 0.0
-        for benefit in current_state.treaty.applied_benefits:
-            exempt = float(benefit.get("exempt_amount", 0.0) or 0.0)
-            if exempt <= 0:
-                continue
-            if is_india_standard_deduction(benefit):
-                india_standard_deduction = True
-            elif benefit.get("category") in COMPENSATION_TREATY_CATEGORIES:
-                exempt_compensation += exempt
-            elif benefit.get("category") in SCHOLARSHIP_TREATY_CATEGORIES:
-                exempt_scholarship += exempt
+        exempt_compensation, exempt_scholarship = treaty_exemptions(current_state)
+        india_standard_deduction = any(
+            is_india_standard_deduction(b) and float(b.get("exempt_amount") or 0.0) > 0
+            for b in current_state.treaty.applied_benefits
+        )
 
         scholarship = float(income.scholarship_eci_total)
         compensation = max(0.0, float(income.eci_taxable_total) - scholarship)
@@ -97,7 +103,10 @@ class TaxCalculationAgent:
             filing_status=current_state.identity.filing_status,
             state_income_tax_withheld=_whole(report.get("state_income_tax_w2", 0.0)),
             local_income_tax_withheld=_whole(report.get("local_income_tax_w2", 0.0)),
-            charitable_cash=_whole(current_state.extras.charitable_cash_gifts),
+            # Schedule A: cash gifts count up to 60% of AGI.
+            charitable_cash=min(
+                _whole(current_state.extras.charitable_cash_gifts), _whole(agi * 0.6)
+            ),
         )
         standard = 0.0
         if india_standard_deduction:

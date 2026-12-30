@@ -12,7 +12,7 @@ callers that only have raw text.
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, Any, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -26,6 +26,7 @@ from src.functions.withholding_reconciler import (
     reconcile,
 )
 from src.llm_config import PRIMARY_MODEL, SECONDARY_MODEL, get_openai_client
+from src.orchestrator.state import FicaEmployer
 
 if TYPE_CHECKING:
     from src.intake.document_extractor import (
@@ -60,6 +61,7 @@ class W2Data(BaseModel):
     box_19_local_income_tax: float = Field(default=0.0, description="Box 19: Local income tax")
     box_20_locality_name: str = Field(default="", description="Box 20: Locality name (e.g., NYC)")
     box_15_state: str = Field(default="", description="Box 15: two-letter state code")
+    employer_state: str = Field(default="", description="Box c: state of the employer's address")
 
 
 class Form1042SData(BaseModel):
@@ -74,6 +76,8 @@ class Form1042SData(BaseModel):
         default=3,
         description="Box 3 chapter indicator: 3 = NRA withholding, 4 = FATCA.",
     )
+    payer_state: str = Field(default="", description="State of the withholding agent's address")
+    box_17a_state_tax: float = Field(default=0.0, description="Box 17a: State income tax withheld")
 
 
 class Form1099Data(BaseModel):
@@ -101,7 +105,30 @@ def _1042s_from_document(f: "Form1042SExtracted") -> Form1042SData:
         # agents, minus overwithheld tax already repaid.
         box_7a_fed_withheld=f.total_withholding_credit or f.fed_withheld,
         chapter_indicator=f.chapter_indicator,
+        payer_state=f.withholding_agent_state,
+        box_17a_state_tax=f.state_tax_withheld,
     )
+
+
+def _in_new_york(*states: str) -> bool:
+    """Whether a paper's first named state is New York. One that names no state counts
+    as New York: the only state return QuadTax prepares is for people who were there."""
+    return next((s for s in (state.strip().upper() for state in states) if s), "NY") == "NY"
+
+
+def _fica_employers(w2s: List["W2Extracted"]) -> List[FicaEmployer]:
+    """Employers that withheld Social Security or Medicare tax, two W-2s of one added up."""
+    found: Dict[Tuple[str, str], FicaEmployer] = {}
+    for w in w2s:
+        if w.box_4_ss_withheld + w.box_6_medicare_withheld <= 0:
+            continue
+        key = (w.employer_ein, "" if w.employer_ein else w.employer_name.upper())
+        job = found.setdefault(
+            key, FicaEmployer(name=w.employer_name, ein=w.employer_ein, address=w.employer_address)
+        )
+        job.ss_withheld += w.box_4_ss_withheld
+        job.medicare_withheld += w.box_6_medicare_withheld
+    return list(found.values())
 
 
 class IncomeAgent:
@@ -230,7 +257,8 @@ class IncomeAgent:
         routed_eci = 0.0
         routed_fdap = 0.0
         routed_excluded = 0.0
-        scholarship_eci = 0.0
+        scholarship_eci = ny_scholarship = 0.0
+        pay_1042s = ny_pay_1042s = school_treaty_exempt = 0.0
         exempt_interest = 0.0
         fdap_by_type = {"dividends": 0.0, "interest": 0.0, "royalties": 0.0, "other": 0.0}
 
@@ -244,10 +272,17 @@ class IncomeAgent:
                 visa_type=current_state.residency.visa_type or "F-1",
             )
             amount = result["taxable_amount"]
+            if entry.box_3a_exemption_code.lstrip("0") == "4":
+                school_treaty_exempt += amount
             if result["category"] == "ECI":
                 routed_eci += amount
+                ny_amount = amount if _in_new_york(entry.payer_state) else 0.0
                 if result["bucket"] == "scholarship":
                     scholarship_eci += amount
+                    ny_scholarship += ny_amount
+                else:
+                    pay_1042s += amount
+                    ny_pay_1042s += ny_amount
             elif result["category"] == "FDAP":
                 routed_fdap += amount
                 fdap_by_type[result["bucket"]] += amount
@@ -304,6 +339,8 @@ class IncomeAgent:
                     box_2_gross_income=e.box_2_gross_income,
                     box_7a_fed_withheld=e.box_7a_fed_withheld,
                     chapter_indicator=e.chapter_indicator,
+                    box_17a_state_tax=e.box_17a_state_tax,
+                    ny_payer=_in_new_york(e.payer_state),
                 )
                 for e in parsed_1042s
             ],
@@ -329,6 +366,13 @@ class IncomeAgent:
         current_state.income.fdap_taxable_total = routed_fdap
         current_state.income.exempt_scholarship_total = routed_excluded
         current_state.income.scholarship_eci_total = scholarship_eci
+        current_state.income.school_treaty_exempt = school_treaty_exempt
+        current_state.income.pay_1042s_total = pay_1042s
+        current_state.income.ny_pay_1042s = ny_pay_1042s
+        current_state.income.ny_scholarship = ny_scholarship
+        current_state.income.ny_w2_wages = sum(
+            w.box_1_wages for w in parsed_w2s if _in_new_york(w.box_15_state, w.employer_state)
+        )
         current_state.income.fdap_by_type = fdap_by_type
         current_state.income.exempt_interest_total = exempt_interest
         if documents is not None and documents.w2s:
@@ -340,6 +384,7 @@ class IncomeAgent:
                 current_state.income.employer_ein or main_job.employer_ein
             )
             current_state.income.employer_address = main_job.employer_address
+            current_state.income.fica_employers = _fica_employers(documents.w2s)
         for code in sorted({w.box_15_state.strip().upper() for w in parsed_w2s} - {"", "NY"}):
             if code not in _NO_INCOME_TAX_STATES:
                 current_state.notices.append(

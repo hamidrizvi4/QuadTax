@@ -7,19 +7,11 @@ from fastapi.testclient import TestClient
 
 from src.api import ocr_endpoint
 from src.api.main import app
-from src.api.rate_limit import limiter
 from src.intake.document_extractor import FileReport, OcrResult
 from tests.test_returns.filers import DOCUMENTS
 
 AUTH = {"Authorization": "Bearer test-key-not-a-secret"}
 client = TestClient(app)
-
-
-@pytest.fixture(autouse=True)
-def _fresh_limits():
-    limiter.reset()
-    yield
-    limiter.reset()
 
 
 @pytest.fixture

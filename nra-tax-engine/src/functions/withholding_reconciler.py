@@ -55,6 +55,8 @@ class Form1042SEntry:
     box_2_gross_income: float = 0.0
     box_7a_fed_withheld: float = 0.0
     chapter_indicator: int = 3  # 3 = NRA withholding; 4 = FATCA
+    box_17a_state_tax: float = 0.0
+    ny_payer: bool = True
 
 
 @dataclass(frozen=True)
@@ -77,7 +79,7 @@ class WithholdingReport:
     federal_estimated_payments: Decimal = ZERO
     ss_withheld_w2: Decimal = ZERO
     medicare_withheld_w2: Decimal = ZERO
-    state_income_tax_w2: Decimal = ZERO  # NY in v1
+    state_income_tax_w2: Decimal = ZERO  # every state, from W-2s and 1042-S box 17a
     local_income_tax_w2: Decimal = ZERO  # NYC / Yonkers in v1
     ny_income_tax_w2: Decimal = ZERO  # the NY part of state_income_tax_w2
 
@@ -134,6 +136,9 @@ def reconcile(
             report.federal_1042s_ch4 += _d(f.box_7a_fed_withheld)
         else:
             report.federal_1042s_ch3 += _d(f.box_7a_fed_withheld)
+        report.state_income_tax_w2 += _d(f.box_17a_state_tax)
+        if f.ny_payer:
+            report.ny_income_tax_w2 += _d(f.box_17a_state_tax)
         report.sources_seen.append(f"1042-S (Ch{f.chapter_indicator})")
 
     for f in f1099s:

@@ -163,6 +163,8 @@ class TreatyEvaluator:
         """Cap the exempt amount by the article's annual dollar cap, if any."""
         if article.max_dollar_cap is None:
             return max(0.0, float(gross_amount))
+        if article.all_or_nothing and gross_amount > article.max_dollar_cap:
+            return 0.0
         return max(0.0, min(float(gross_amount), float(article.max_dollar_cap)))
 
     # ------------------------------------------------------------------

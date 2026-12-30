@@ -28,12 +28,18 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from src.assembly.forms._common import join_nonempty
+from src.assembly.forms.form_843 import one_per_claim
+from src.orchestrator.state import FicaEmployer
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
 
 
 def compute_field_map(state: "ReturnStateObject") -> dict:
+    return one_per_claim(state, _certification)
+
+
+def _certification(state: "ReturnStateObject", employer: FicaEmployer) -> dict:
     # NOTE on the real f8316.pdf AcroForm (confirmed by dumping the widget
     # annotations' /AP/N export states, not the aggregated /_States_):
     #   - Field "A" (line A, Yes/No) has real export states /1=Yes, /2=No.
@@ -60,9 +66,7 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         ),
         "q7_claimed_against_federal_tax": "/2",  # No
         "q7_claimed_against_federal_tax_amount": "",
-        "employer_name": join_nonempty(
-            state.income.employer_name, state.income.employer_address
-        ),
+        "employer_name": join_nonempty(employer.name, employer.address),
         "signature_phone": state.identity.daytime_phone,
         # The real PDF also has a "Convenient hours for us to call" field
         # (FillText11) on the same line as the phone number. No intake

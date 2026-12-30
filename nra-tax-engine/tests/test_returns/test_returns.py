@@ -58,16 +58,21 @@ class Return:
             for name in self.packets
         }
 
-    def form(self, name):
-        """Human field name -> printed value, for the filled boxes of one form."""
-        (path,) = self.folder.glob(f"forms/*_{name}.pdf")
-        fields = PdfReader(str(path)).get_fields()
+    def copies(self, name):
+        """Human field name -> printed value, for the filled boxes of every copy of a form."""
         remap = json.loads((TEMPLATES / f"{_template_stem(name)}_fields.json").read_text("utf-8"))
-        return {
-            key: str(fields[target].get("/V", ""))
-            for key, target in remap.items()
-            if isinstance(target, str) and fields[target].get("/V") not in (None, "", "/Off")
-        }
+        for path in sorted(self.folder.glob(f"forms/*_{name}.pdf")):
+            fields = PdfReader(str(path)).get_fields()
+            yield {
+                key: str(fields[target].get("/V", ""))
+                for key, target in remap.items()
+                if isinstance(target, str) and fields[target].get("/V") not in (None, "", "/Off")
+            }
+
+    def form(self, name):
+        """The same for a form that is filed once."""
+        (only,) = self.copies(name)
+        return only
 
 
 @pytest.fixture(scope="module")
@@ -80,7 +85,7 @@ def returns(tmp_path_factory):
 
 FORMS = {
     "china_phd": {
-        "federal": ["1040-NR", "Schedule-OI", "Schedule-A", "8843"],
+        "federal": ["1040-NR", "Schedule-A", "Schedule-OI", "8843"],
         "ny": ["IT-203", "IT-203-B"],
     },
     "india_fica": {
@@ -89,11 +94,23 @@ FORMS = {
         "fica_843": ["843", "8316"],
     },
     "germany_researcher": {
-        "federal": ["1040-NR", "Schedule-NEC", "Schedule-OI", "Schedule-A", "8843", "W-7"],
+        "federal": ["1040-NR", "Schedule-A", "Schedule-NEC", "Schedule-OI", "8843"],
         "ny": ["IT-203", "IT-203-B"],
     },
     "no_income": {"federal": ["8843"]},
     "korea_left_us": {"federal": ["1040-NR", "Schedule-OI", "8843"], "ny": ["IT-203"]},
+    "two_states": {
+        "federal": ["1040-NR", "Schedule-OI", "8843"],
+        "ny": ["IT-203"],
+        "fica_843": ["843", "8316"],
+    },
+    "hard_names": {
+        "federal": ["1040-NR", "Schedule-OI", "8843"],
+        "ny": ["IT-203"],
+        "fica_843": ["843", "8316"],
+    },
+    # A treaty-exempt grant is no New York income either: nothing to file there.
+    "germany_grant": {"federal": ["W-7", "1040-NR", "Schedule-NEC", "Schedule-OI", "8843"]},
 }
 
 
@@ -168,11 +185,17 @@ LINES = {
         "line_37_owed": "1991",
         "signature_occupation": "Researcher",
     },
-    ("germany_researcher", "W-7"): {
+    # Art. 20(3) exempts the whole grant; dividends 900 × 30%.
+    ("germany_grant", "1040-NR"): {
+        "line_1k_treaty_exempt": "12000",
+        "line_24_total_tax": "270",
+        "line_37_owed": "270",
+    },
+    ("germany_grant", "W-7"): {
         "reason_f": "/1",
-        "mailing_address_line1": (
-            "1200 AMSTERDAM AVENUE COLUMBIA FACULTY RESIDENCE BUILDING APARTMENT 1407B"
-        ),
+        "treaty_country": "Germany",
+        "treaty_article": "20(3)",
+        "mailing_address_line1": "1200 Amsterdam Avenue Apartment 1407B",
         "foreign_city_country": "Sigmaringen, 72488, Germany",
         "country_of_birth": "Germany",
         "sex_male": "/1",
@@ -203,7 +226,42 @@ LINES = {
         "line_16_tax": "5285",
         "line_37_owed": "5285",
     },
-    ("korea_left_us", "IT-203"): {"line_38_dollars": "1926", "line_70_dollars": "1926"},
+    ("korea_left_us", "IT-203"): {
+        "mailing_address": "12 Teheran-ro, Gangnam-gu",
+        "city_1": "Seoul",
+        "zip_1": "06234",
+        "country_1": "South Korea",
+        "third_party_designee": "/no",
+        "line_38_dollars": "1926",
+        "line_70_dollars": "1926",
+    },
+    # New York taxes only the 30,000 earned there: 50,000 - 8,000 = 42,000 → 2,146,
+    # times 30,000 / 50,000 = 1,288, less the 1,200 New York withheld.
+    ("two_states", "IT-203"): {
+        "line_1_federal": "50000",
+        "line_1_ny": "30000",
+        "line_31_ny": "30000",
+        "line_38_dollars": "2146",
+        "line_45_dollars": "0.6000",
+        "line_50_dollars": "1288",
+        "line_62_dollars": "1200",
+        "line_70_dollars": "88",
+    },
+    # The employer that withheld the tax, not the one that paid most.
+    ("two_states", "843"): {"line_1_amount_to_refund": "1530", "line_5_employer_ein": "941234567"},
+    ("two_states", "8316"): {
+        "employer_name": "PACIFIC SOFTWARE INC, 1 Market Street, San Francisco, CA 94105",
+    },
+    # 12,345.67 + 8,000.50 + stipend 6,000 = 26,346 - 15,750 = 10,596 → row 10,550-10,600.
+    ("hard_names", "1040-NR"): {
+        "first_name_mi": "Venkatanarasimharajuvaripeta José-María",
+        "last_name": "Srinivasan-O’Connor Walesa-Müller",
+        "line_1a_wages": "20346",
+        "line_11_agi": "26346",
+        "line_16_tax": "1058",
+        "line_25a_w2_withholding": "1388",
+    },
+    ("hard_names", "IT-203"): {"city_2": "Thiruvananthapuram, Kerala"},
 }
 
 
@@ -216,7 +274,11 @@ def test_printed_lines(returns, filer, form):
 
 BLANK = {
     # A US mailing address leaves the foreign-address boxes empty.
-    ("china_phd", "1040-NR"): ["foreign_country_name", "line_8_additional_income"],
+    # Someone who owes gives no bank account to the IRS.
+    ("china_phd", "1040-NR"): [
+        "foreign_country_name", "line_8_additional_income",
+        "line_35b_routing_number", "line_35d_account_number",
+    ],
     ("china_phd", "8843"): ["part_I_address_us_line1", "part_I_address_foreign_line1"],
     ("korea_left_us", "1040-NR"): ["us_state", "us_zip", "line_34_overpaid"],
     ("india_fica", "1040-NR"): ["line_1k_treaty_exempt", "line_37_owed"],
@@ -257,9 +319,31 @@ def test_packet_shows_every_value_without_a_form_viewer(returns, filer):
             for i in range(len(document))
         )
         for form in filed.packets[packet]["forms"]:
-            for key, value in filed.form(form).items():
-                if not value.startswith("/"):
-                    assert "".join(value.split()) in text, f"{form} {key}: {value!r} not visible"
+            for copy in filed.copies(form):
+                for key, value in copy.items():
+                    if not value.startswith("/"):
+                        assert "".join(value.split()) in text, f"{form} {key}: {value!r} hidden"
+
+
+def test_each_employer_gets_its_own_fica_claim(returns):
+    """Form 843 and Form 8316 of one employer, then those of the next."""
+    document = pypdfium2.PdfDocument(returns["hard_names"].pdfs["fica_843"])
+    pages = [document[i].get_textpage().get_text_range() for i in range(len(document))]
+    first, second = "MEMORIAL CANCER CENTER", "SECOND EMPLOYER LLC"
+    assert [
+        (first in text, second in text) for text in pages if first in text or second in text
+    ] == [(True, False), (True, False), (False, True), (False, True)]
+    amounts = [copy["line_1_amount_to_refund"] for copy in returns["hard_names"].copies("843")]
+    assert amounts == ["944", "612"]
+    assert returns["hard_names"].body["fica_refund_amount"] == pytest.approx(1556.48)
+
+
+def test_what_does_not_fit_or_agree_is_said(returns):
+    notices = " ".join(returns["hard_names"].body["notices"])
+    assert "2025-10-20 to now" in notices  # the ninth trip
+    assert "Your trips start in 2023" in notices
+    assert "do not need a New York return" in " ".join(returns["germany_grant"].body["notices"])
+    assert "NY" not in {p for p in returns["germany_grant"].packets}
 
 
 def test_questions_are_few(returns):

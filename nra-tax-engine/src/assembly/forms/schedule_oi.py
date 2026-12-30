@@ -56,7 +56,7 @@ from src.functions.travel_days import stays_in_year
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
 
-_TRAVEL_ROWS = 8
+TRAVEL_ROWS = 8
 
 
 def _travel_rows(state: "ReturnStateObject") -> List[dict]:
@@ -65,7 +65,7 @@ def _travel_rows(state: "ReturnStateObject") -> List[dict]:
     December 31."""
     year = state.tax_year
     rows = []
-    for stay in stays_in_year(state.residency.travel, year)[:_TRAVEL_ROWS]:
+    for stay in stays_in_year(state.residency.travel, year)[:TRAVEL_ROWS]:
         entry = max(stay["entry_date"], f"{year}-01-01")
         exit_ = stay.get("exit_date") or ""
         rows.append(

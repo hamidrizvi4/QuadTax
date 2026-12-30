@@ -1,10 +1,13 @@
 """Tests for the mailing packager (Phase 5)."""
 
 import json
+import re
 from pathlib import Path
 
+import pypdfium2
 import pytest
 
+from src.assembly.form_populator import _template_stem
 from src.assembly.mailing_packager import (
     FEDERAL_ASSEMBLY_ORDER,
     NY_ASSEMBLY_ORDER,
@@ -113,11 +116,19 @@ def _build_china_art20c_nyu_state() -> ReturnStateObject:
 
 
 class TestAssemblyOrder:
-    def test_federal_order_starts_with_1040nr(self):
-        assert FEDERAL_ASSEMBLY_ORDER[0] == "1040-NR"
-
-    def test_8843_precedes_w7_in_federal_order(self):
-        assert FEDERAL_ASSEMBLY_ORDER.index("8843") < FEDERAL_ASSEMBLY_ORDER.index("W-7")
+    def test_attachments_follow_the_sequence_number_printed_on_them(self):
+        """W-7 goes on top, then the return, then "Attachment Sequence No." order."""
+        assert FEDERAL_ASSEMBLY_ORDER[:2] == ["W-7", "1040-NR"]
+        printed = {}
+        for form in FEDERAL_ASSEMBLY_ORDER[2:]:
+            template = Path("assets/templates/2025") / f"{_template_stem(form)}.pdf"
+            if template.exists():
+                text = pypdfium2.PdfDocument(template)[0].get_textpage().get_text_bounded()
+                number = re.search(r"Sequence\s+No\.\s+(\d+)([A-D]?)", text)
+                if number:
+                    printed[form] = (int(number[1]), number[2])
+        assert len(printed) >= 5
+        assert list(printed.values()) == sorted(printed.values())
 
     def test_ny_order_resident_before_nonresident(self):
         assert NY_ASSEMBLY_ORDER.index("IT-201") < NY_ASSEMBLY_ORDER.index("IT-203")
@@ -165,10 +176,7 @@ class TestFederalPacket:
 
         pkg = MailingPackager(tax_year=2025).assemble(state, forms_dir, tmp_path / "out")
         ordered = pkg.federal.forms_in_order
-        # 1040-NR first; Schedule-OI before 8843; 8833 before 8843 per Pub 519.
-        assert ordered[0] == "1040-NR"
-        assert ordered.index("Schedule-OI") < ordered.index("8843")
-        assert ordered.index("8833") < ordered.index("8843")
+        assert ordered == ["1040-NR", "Schedule-OI", "8843", "8833"]
 
     def test_cover_sheet_lists_forms_and_address(self, tmp_path):
         state = _build_china_art20c_nyu_state()

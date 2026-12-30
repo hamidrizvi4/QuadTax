@@ -78,6 +78,8 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
     total_tax = float(tax.total_tax_liability) + amt_owed
 
     address = mailing_address(ident)
+    refund = max(0.0, -float(tax.refund_or_owed))
+    deposit = tax.direct_deposit and refund > 0
 
     mapping: dict[str, object] = {
         # Header — identity
@@ -184,23 +186,16 @@ def compute_field_map(state: "ReturnStateObject") -> dict:
         "line_33_total_payments": _fmt_money(tax.total_withholding_credits),
         # Line 34 — amount overpaid. (Renamed from "line_33_refund" — real
         # line 33 is total payments, above; "amount you overpaid" is line 34.)
-        "line_34_overpaid": _fmt_money(
-            max(0.0, -float(tax.refund_or_owed))
-        ),
+        "line_34_overpaid": _fmt_money(refund),
         # Line 35a — amount of the overpayment refunded to the filer (by
         # check or direct deposit — not conditioned on direct_deposit; that
         # flag only controls whether 35b/c/d below get filled).
-        "line_35a_direct_deposit_refund": _fmt_money(max(0.0, -float(tax.refund_or_owed))),
-        # Line 35b/c/d — direct deposit routing/account details, only when
-        # the filer actually requested direct deposit.
-        "line_35b_routing_number": tax.routing_number if tax.direct_deposit else "",
-        "line_35c_account_type_checking": bool(
-            tax.direct_deposit and tax.account_type == "checking"
-        ),
-        "line_35c_account_type_savings": bool(
-            tax.direct_deposit and tax.account_type == "savings"
-        ),
-        "line_35d_account_number": tax.account_number if tax.direct_deposit else "",
+        "line_35a_direct_deposit_refund": _fmt_money(refund),
+        # Line 35b/c/d — bank details, only when there is a refund to send there.
+        "line_35b_routing_number": tax.routing_number if deposit else "",
+        "line_35c_account_type_checking": deposit and tax.account_type == "checking",
+        "line_35c_account_type_savings": deposit and tax.account_type == "savings",
+        "line_35d_account_number": tax.account_number if deposit else "",
         # Line 37 — amount you owe.
         "line_37_owed": _fmt_money(max(0.0, float(tax.refund_or_owed))),
         # Line 38 (estimated tax penalty) stays blank: the IRS figures it and bills

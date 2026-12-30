@@ -9,14 +9,57 @@ No LLM calls in this layer — every decision is deterministic and cited.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict
+from typing import TYPE_CHECKING, Any, Dict, Tuple
 
+from src.agents.l6_tax_calc import treaty_exemptions
 from src.functions import ny_residency, ny_source_allocator
 from src.functions.ny_tax_math import NYTaxCalculator
 from src.functions.tax_math import round_dollar
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
+
+
+def _from_new_york(state: "ReturnStateObject") -> Tuple[float, float]:
+    """The New York part of 1040-NR lines 1a (pay) and 8 (scholarship), in whole dollars.
+
+    A treaty exemption counts first against pay on a Form 1042-S, because that is where
+    a school reports exempt pay, and what is left against all W-2 wages alike.
+    """
+    income = state.income
+    exempt_pay, exempt_scholarship = treaty_exemptions(state)
+
+    def taxed(ny_part: float, total: float, exempt: float) -> float:
+        return ny_part * (1 - min(exempt, total) / total) if total > 0 else 0.0
+
+    pay = taxed(income.ny_pay_1042s, income.pay_1042s_total, exempt_pay) + taxed(
+        income.ny_w2_wages,
+        income.total_w2_wages,
+        max(0.0, exempt_pay - income.pay_1042s_total),
+    )
+    scholarship = taxed(income.ny_scholarship, income.scholarship_eci_total, exempt_scholarship)
+    return float(round_dollar(pay)), float(round_dollar(scholarship))
+
+
+def _no_return_needed(state: "ReturnStateObject", standard_deduction: float) -> str:
+    """Why this nonresident need not file Form IT-203, or "" when they must.
+
+    IT-203-I, "Who must file": a nonresident files with New York income AND federal AGI
+    above the New York standard deduction, or to get New York tax back.
+    """
+    ny = state.ny
+    if ny.ny_withholding + ny.nyc_withholding > 0:
+        return ""
+    if ny.ny_source_income <= 0:
+        reason = "none of your taxable income came from New York"
+    elif state.tax.agi <= standard_deduction:
+        reason = f"your income is not above ${standard_deduction:,.0f}"
+    else:
+        return ""
+    return (
+        f"You do not need a New York return: {reason}, and no New York tax was withheld "
+        "from you that you could get back."
+    )
 
 
 class NYAgent:
@@ -59,6 +102,7 @@ class NYAgent:
         )
 
         # --- Step 2: NY-source allocation (for nonresidents) --------------
+        ny_pay, ny_scholarship = _from_new_york(current_state)
         allocation = ny_source_allocator.allocate(
             total_w2_wages=current_state.tax.line_1a_compensation,
             ny_work_days=intake.get("ny_work_days", 0),
@@ -66,6 +110,8 @@ class NYAgent:
             employer_in_ny=intake.get("employer_in_ny", True),
             total_1042s_gross=current_state.tax.line_8_scholarship,
             institution_1042s_in_ny=intake.get("institution_1042s_in_ny", True),
+            ny_pay=ny_pay,
+            ny_scholarship=ny_scholarship,
         )
 
         # --- Step 3: NY tax math ------------------------------------------
@@ -138,7 +184,18 @@ class NYAgent:
         )
 
         # --- Step 5: Forms required --------------------------------------
-        if residency.status in ("nonresident", "part_year"):
+        not_needed = residency.status == "nonresident" and _no_return_needed(
+            current_state,
+            float(
+                ny_calc.standard_deduction_for(
+                    current_state.identity.filing_status,
+                    current_state.extras.can_be_claimed_as_dependent,
+                )
+            ),
+        )
+        if not_needed:
+            current_state.notices.append(not_needed)
+        elif residency.status in ("nonresident", "part_year"):
             # IT-203-B only has something to say about a NY home or split work days.
             needs_203b = ny_state.abode_months_in_year > 0 or ny_state.total_work_days > 0
             for form in ("IT-203", "IT-203-B") if needs_203b else ("IT-203",):

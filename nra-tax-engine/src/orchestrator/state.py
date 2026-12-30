@@ -280,6 +280,16 @@ class ResidencyState(BaseModel):
     )
 
 
+class FicaEmployer(BaseModel):
+    """One employer that withheld Social Security or Medicare tax: one claim on Form 843."""
+
+    name: str = ""
+    ein: str = ""
+    address: str = ""
+    ss_withheld: float = Field(default=0.0, ge=0.0, description="W-2 box 4.")
+    medicare_withheld: float = Field(default=0.0, ge=0.0, description="W-2 box 6.")
+
+
 class IncomeState(BaseModel):
     """L3 — Income classification results.
 
@@ -405,6 +415,29 @@ class IncomeState(BaseModel):
     employer_address: str = Field(
         default="", description="Primary employer's address in one line, from W-2 box c."
     )
+    fica_employers: List[FicaEmployer] = Field(
+        default_factory=list,
+        description="Every employer that withheld Social Security or Medicare tax.",
+    )
+
+    school_treaty_exempt: float = Field(
+        default=0.0, ge=0.0,
+        description="Income a 1042-S marks as exempt under a treaty (box 3a code 04).",
+    )
+    pay_1042s_total: float = Field(
+        default=0.0, ge=0.0, description="Pay for work reported on Forms 1042-S (not on a W-2).",
+    )
+    ny_w2_wages: float = Field(
+        default=0.0, ge=0.0, description="W-2 wages earned in New York (box 15).",
+    )
+    ny_pay_1042s: float = Field(
+        default=0.0, ge=0.0, description="The part of pay_1042s_total from a New York payer.",
+    )
+    ny_scholarship: float = Field(
+        default=0.0, ge=0.0,
+        description="The part of scholarship_eci_total from a New York school.",
+    )
+
 
 class TreatyState(BaseModel):
     """L6 (part 1) — Tax treaty application results.

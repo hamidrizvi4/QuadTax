@@ -1,21 +1,18 @@
 # DETERMINISTIC ZONE: NO LLM CALLS ALLOWED IN THIS FILE.
 """NY-source income allocation for nonresident filers.
 
-NY nonresidents are taxed only on NY-source income (NY Tax Law §631).
-For wages from an employer located in NY, the standard apportionment is:
+NY nonresidents are taxed only on NY-source income (NY Tax Law §631): pay for
+work done in New York and scholarships from a New York school. W-2 box 15 says
+which state the wages belong to. Someone who did ONE job partly in New York can
+give work days instead; then
 
     NY-source wages = total wages × (NY work days / total work days)
-
-For 1042-S income from a NY-located educational institution (the
-typical F-1 scenario), the income is 100% NY-source.
-
-For W-2 wages from an employer outside NY, the income is 0% NY-source
-unless the filer physically worked in NY (rare for students).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 
 
 @dataclass
@@ -48,8 +45,10 @@ def allocate(
     employer_in_ny: bool = True,
     total_1042s_gross: float = 0.0,
     institution_1042s_in_ny: bool = True,
+    ny_pay: Optional[float] = None,
+    ny_scholarship: Optional[float] = None,
 ) -> NYSourceAllocation:
-    """Apportion W-2 wages by NY work days and route 1042-S by institution location.
+    """The New York part of the pay and the scholarship on the federal return.
 
     Args:
         total_w2_wages: Aggregate W-2 box 1 wages.
@@ -61,6 +60,9 @@ def allocate(
             scholarship/wages).
         institution_1042s_in_ny: True if the 1042-S issuer is a NY institution
             (the dominant case for NY-state-school F-1 students).
+        ny_pay: The part of ``total_w2_wages`` that the filer's papers place in
+            New York. None = all of it.
+        ny_scholarship: The same for ``total_1042s_gross``.
     """
     result = NYSourceAllocation(
         total_wages=total_w2_wages,
@@ -75,10 +77,12 @@ def allocate(
         result.ny_source_pct = pct
         result.ny_source_wages = round(total_w2_wages * pct, 2)
     elif employer_in_ny:
-        # No work-day data — default to 100% NY-source (conservative for student
-        # at a NY-located employer who didn't track days).
-        result.ny_source_pct = 1.0
-        result.ny_source_wages = total_w2_wages
+        result.ny_source_wages = (
+            total_w2_wages if ny_pay is None else min(total_w2_wages, ny_pay)
+        )
+        result.ny_source_pct = (
+            result.ny_source_wages / total_w2_wages if total_w2_wages > 0 else 0.0
+        )
     else:
         # Employer outside NY and no NY work days reported → no NY-source wages.
         result.ny_source_pct = 0.0
@@ -88,7 +92,9 @@ def allocate(
 
     # 1042-S routing.
     if institution_1042s_in_ny:
-        result.ny_source_1042s_gross = total_1042s_gross
+        result.ny_source_1042s_gross = (
+            total_1042s_gross if ny_scholarship is None else min(total_1042s_gross, ny_scholarship)
+        )
     else:
         result.ny_source_1042s_gross = 0.0
 

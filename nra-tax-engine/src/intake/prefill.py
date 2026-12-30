@@ -189,8 +189,6 @@ def _read_documents(docs: OcrResult, tax_year: int) -> _Values:
             v.offer("identity.us_city", w2.employee_city, src)
             v.offer("identity.us_state", w2.employee_state.upper(), src)
             v.offer("identity.us_zip", w2.employee_zip, src)
-        v.offer("fica.employer_name", w2.employer_name, src)
-        v.offer("fica.employer_ein", w2.employer_ein, src)
     for f in docs.form_1042s:
         src = "1042-S"
         first, last = _split_name(f.recipient_name)
@@ -362,16 +360,20 @@ def build_fields(
     if intake.identity.itin and not intake.identity.ssn:
         add("identity.itin", "ITIN", _YOU, "tin")
     else:
-        add("identity.ssn", "Social Security number", _YOU, "tin",
-            help="No SSN or ITIN? Leave it empty and we add Form W-7 to apply for an ITIN."
-            if has_income else "Leave it empty if you have none.")
+        add("identity.ssn", "Social Security number", _YOU, "tin", required=bool(documents.w2s),
+            help="Box a of your W-2. Not there yet? Apply for a number with Form SS-5 first: "
+            "people who work in the US cannot use an ITIN."
+            if documents.w2s
+            else "No SSN or ITIN? Leave it empty and we add Form W-7 to apply for an ITIN."
+            if has_income
+            else "Leave it empty if you have none.")
     add("identity.country_of_citizenship", "Citizenship", _YOU, "country", required=True)
     add("identity.country_of_tax_residence", "Country where you pay tax outside the US", _YOU,
         "country", required=True, help="Decides your tax treaty. Usually your home country.")
     add("identity.passport_number", "Passport number", _YOU, required=True)
     add("identity.passport_country", "Passport issued by", _YOU, "country", required=True)
     add("identity.occupation", "Occupation", _YOU, required=True)
-    if has_income:  # Form W-7; Form 8843 on its own needs no tax number
+    if has_income and not documents.w2s:  # Form W-7; Form 8843 alone needs no tax number
         no_tin = {"identity.ssn": [""], "identity.itin": [""]}
         add("identity.country_of_birth", "Country of birth", _YOU, "country", required=True,
             show_if=no_tin)
