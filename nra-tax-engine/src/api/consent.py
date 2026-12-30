@@ -87,7 +87,8 @@ def current_text() -> ConsentText:
         f"You agree that {company} sends {others} {sent}.{numbers}",
         "They use it for one thing: an AI model copies the printed names, dates and amounts into "
         "fields, so that we can prepare your tax return. We send it only to services that "
-        "state that they do not keep it and do not train on it.",
+        "state that they do not train on it and do not keep it, except a text that their check "
+        "for illegal content flags or that the law makes them keep.",
         "This consent to disclose may result in your tax return information being disclosed to a "
         "tax return preparer located outside the United States.",
         "This consent is valid for one year. You can end it at any time by deleting your account.",

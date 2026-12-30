@@ -50,6 +50,24 @@ use, and `GET /api/v1/healthz` surfaces the gap proactively via
 `checks.api_key_configured` / `checks.llm_api_key_configured` so you can
 catch a missing key before a user hits it.
 
+### Settings in the OpenRouter account
+
+The engine asks for hosts that keep nothing with every request. Three things can only be set in
+the account:
+
+1. **Privacy settings → "ZDR only".** Normal accounts also allow "Safety Retention" hosts, which
+   may keep any prompt to look for abuse, even for requests that ask for zero retention.
+2. **"Input & Output Logging" and "Temporary Output Storage" off.** OpenRouter's data agreement
+   allows Social Security numbers and financial data only under these conditions.
+3. **US-only processing (recommended).** On the Business plan, set
+   `OPENAI_BASE_URL=https://us.openrouter.ai/api/v1`. OpenRouter then handles the text only in the
+   United States, and a request fails rather than leave. Not tried yet: first check that the model
+   you use is offered at that address. OpenRouter's terms do not allow this address for people who
+   are in the EU, the UK or Switzerland, so ask your lawyer about filers who have left the US.
+
+OpenRouter screens every request for child abuse images and may keep what it flags. The consent
+says so.
+
 ### Pre-deploy checklist
 
 Before pointing real traffic at a deployment, confirm:

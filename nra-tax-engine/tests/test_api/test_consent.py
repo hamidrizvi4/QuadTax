@@ -24,6 +24,7 @@ def test_the_text_names_who_receives_what(client):
     text = "\n".join(client.get(CONSENT).json()["paragraphs"])
     for part in (
         "QuadTax sends OpenRouter and Decart the text of the papers",
+        "except a text that their check for illegal content flags",
         "located outside the United States",
         "You are not required to complete this form",
         "valid for one year",
