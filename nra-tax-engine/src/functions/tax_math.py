@@ -39,6 +39,11 @@ def round_dollar(value: Union[float, Decimal]) -> Decimal:
     return Decimal(str(value)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
 
 
+def flat_tax(amount: Union[float, Decimal], rate: float) -> float:
+    """One rate on one amount, in whole dollars, as on Schedule NEC line 14."""
+    return float(round_dollar(Decimal(str(amount)) * Decimal(str(rate))))
+
+
 def irs_tax_table_income(taxable_income: Union[float, Decimal]) -> Decimal:
     """Return the row midpoint the IRS Tax Table uses for ``taxable_income``.
 
@@ -118,15 +123,13 @@ class TaxCalculator:
             and ``total_tax_liability``, each rounded to the nearest whole
             dollar per IRS practice.
         """
-        fdap_tax = Decimal(str(fdap_taxable_income)) * Decimal(str(fdap_rate))
-
         eci = Decimal(str(eci_taxable_income))
         if eci < TAX_TABLE_LIMIT:
             eci = irs_tax_table_income(eci)
         eci_tax = self._graduated_tax(eci)
 
         eci_tax_rounded = float(round_dollar(eci_tax))
-        fdap_tax_rounded = float(round_dollar(fdap_tax))
+        fdap_tax_rounded = flat_tax(fdap_taxable_income, fdap_rate)
 
         return {
             "eci_tax_liability": eci_tax_rounded,

@@ -27,7 +27,7 @@
   "tax_table_max_taxable_income": 65000,
   "supplemental_tax_agi_threshold": 107650,
   "household_credit_single": {
-    "_note": "NY Tax Law §606(b), IT-203-I household credit table 1. Single filers only, not claimable as a dependent, federal AGI $28,000 or less. Applied BEFORE the income percentage (IT-203 line 39).",
+    "_note": "NY Tax Law §606(b)(2)(A), IT-203-I household credit table 1. The six amounts agree with PolicyEngine's independent model of the 2025 instructions. Single filers only, not claimable as a dependent, federal AGI $28,000 or less. Applied BEFORE the income percentage (IT-203 line 39).",
     "rows": [
       { "agi_up_to": 5000,  "credit": 75 },
       { "agi_up_to": 6000,  "credit": 60 },

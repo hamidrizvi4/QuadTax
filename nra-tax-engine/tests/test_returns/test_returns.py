@@ -14,7 +14,7 @@ from pypdf import PdfReader
 
 from src.api.main import app
 from src.assembly.form_populator import _template_stem
-from tests.test_returns.filers import ANSWERS, DOCUMENTS, FORCED
+from tests.test_returns.filers import ANSWERS, DOCUMENTS
 
 TEMPLATES = Path("assets/templates/2025")
 AUTH = {"Authorization": "Bearer test-key-not-a-secret"}
@@ -40,11 +40,7 @@ class Return:
         _overlay(draft["intake"], ANSWERS[filer])
         response = client.post(
             "/api/v1/submit",
-            json={
-                "intake": draft["intake"],
-                "documents": draft["documents"],
-                "force_assembly": filer in FORCED,
-            },
+            json={"intake": draft["intake"], "documents": draft["documents"]},
             headers=AUTH,
         )
         assert response.status_code == 200, response.text
@@ -106,7 +102,15 @@ FORMS = {
         "fica_843": ["843", "8316"],
     },
     "germany_researcher": {
+        "federal": ["1040-NR", "Schedule-NEC", "Schedule-OI", "8843"],
+        "ny": ["IT-203", "IT-203-B"],
+    },
+    "india_long_stay": {
         "federal": ["1040-NR", "Schedule-A", "Schedule-NEC", "Schedule-OI", "8843"],
+        "ny": ["IT-203", "IT-203-B"],
+    },
+    "france_left_in_may": {
+        "federal": ["1040-NR", "Schedule-A", "Schedule-OI"],
         "ny": ["IT-203", "IT-203-B"],
     },
     "no_income": {"federal": ["8843"]},
@@ -188,20 +192,57 @@ LINES = {
         "address_zip": "07302",
         "line_7_none_of_the_above": "/4",
     },
-    # 62,000 - 2,900 = 59,100 → 7,922; dividends 900 × 30% = 270.
+    # Art. 20(1) exempts two years of research pay; dividends 900 × 15% = 135.
     ("germany_researcher", "1040-NR"): {
-        "line_1a_wages": "62000",
-        "line_16_tax": "7922",
-        "line_23a_fdap_tax": "270",
-        "line_24_total_tax": "8192",
-        "line_37_owed": "1991",
+        "line_1a_wages": None,
+        "line_1k_treaty_exempt": "62000",
+        "line_16_tax": None,
+        "line_23a_fdap_tax": "135",
+        "line_24_total_tax": "135",
+        "line_25a_w2_withholding": "6201",
+        "line_35a_direct_deposit_refund": "6066",
         "signature_occupation": "Researcher",
     },
-    # Art. 20(3) exempts the whole grant; dividends 900 × 30%.
+    ("germany_researcher", "Schedule-NEC"): {
+        "line_1a_dividends_15": "900",
+        "line_1a_dividends_30": None,
+        "line_13_subtotal_15": "900",
+        "line_14_tax_15": "135",
+        "line_15_tax_total": "135",
+        "header_other_rate": None,
+    },
+    # 62,000 - 2,900 = 59,100 → 7,922; dividends 900 × 25% = 225.
+    ("india_long_stay", "1040-NR"): {
+        "line_1a_wages": "62000",
+        "line_1k_treaty_exempt": None,
+        "line_12_deduction": "2900",
+        "line_16_tax": "7922",
+        "line_23a_fdap_tax": "225",
+        "line_24_total_tax": "8147",
+        "line_37_owed": "1946",
+    },
+    ("india_long_stay", "Schedule-NEC"): {
+        "header_other_rate": "25",
+        "line_1a_dividends_other": "900",
+        "line_13_subtotal_other": "900",
+        "line_14_tax_other": "225",
+        "line_15_tax_total": "225",
+    },
+    # January 1 - February 28 is 59 of 151 days: 30,000 × 59 / 151 = 11,722 exempt.
+    # 18,278 - 1,200 = 17,078 → table row 17,050-17,100: 1,192.50 + 12% × 5,150 = 1,810.50.
+    ("france_left_in_may", "1040-NR"): {
+        "line_1a_wages": "18278",
+        "line_1k_treaty_exempt": "11722",
+        "line_12_deduction": "1200",
+        "line_16_tax": "1811",
+        "line_25a_w2_withholding": "3000",
+        "line_35a_direct_deposit_refund": "1189",
+    },
+    # Art. 20(3) exempts the whole grant; dividends 900 × 15%.
     ("germany_grant", "1040-NR"): {
         "line_1k_treaty_exempt": "12000",
-        "line_24_total_tax": "270",
-        "line_37_owed": "270",
+        "line_24_total_tax": "135",
+        "line_37_owed": "135",
     },
     ("germany_grant", "W-7"): {
         "reason_f": "/1",
@@ -218,7 +259,7 @@ LINES = {
         "school_name": "Columbia University",
         "school_length_of_stay": "21 months",
     },
-    ("germany_researcher", "IT-203"): {
+    ("india_long_stay", "IT-203"): {
         "spouse_first_name": "Annika",
         "line_38_dollars": "2806",
         "line_68_dollars": "94",
@@ -391,16 +432,33 @@ def test_questions_are_few(returns):
     ]
 
 
-def test_unknown_researcher_treaty_stops_the_return():
+def _submit(filer, **teaching):
     client = TestClient(app)
     draft = client.post(
-        "/api/v1/draft", json={"documents": [DOCUMENTS["germany_researcher"]]}, headers=AUTH
+        "/api/v1/draft", json={"documents": [DOCUMENTS[filer]]}, headers=AUTH
     ).json()
-    _overlay(draft["intake"], ANSWERS["germany_researcher"])
-    response = client.post(
+    _overlay(draft["intake"], {**ANSWERS[filer], "teaching": teaching})
+    return client.post(
         "/api/v1/submit",
         json={"intake": draft["intake"], "documents": draft["documents"]},
         headers=AUTH,
     )
+
+
+def test_an_earlier_treaty_claim_stops_the_return():
+    """Its effect differs by treaty, so a person has to look."""
+    response = _submit(
+        "germany_researcher", start_date="2025-01-10", qualifies=True, used_treaty_before=True
+    )
     assert response.status_code == 422
     assert response.json()["detail"]["error"] == "human_review_required"
+
+
+def test_a_professor_is_asked_what_the_treaty_depends_on(returns):
+    response = _submit("germany_researcher")
+    assert response.status_code == 422
+    asked = [f["path"] for f in response.json()["detail"]["fields"]]
+    assert asked == ["teaching.start_date", "teaching.qualifies", "teaching.used_treaty_before"]
+    # First arrival and program start agree, so the papers settle the date.
+    draft = returns["france_left_in_may"].draft["intake"]["teaching"]
+    assert (draft["start_date"], draft["end_date"]) == ("2023-03-01", "2025-05-31")

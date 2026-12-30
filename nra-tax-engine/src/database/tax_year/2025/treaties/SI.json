@@ -8,7 +8,24 @@
     "cite": null,
     "exception_paragraph": null
   },
+  "dividend_rate": 0.15,
   "articles": [
+    {
+      "article_id": "20(3)",
+      "category": "teaching_research",
+      "covered_visas": [
+        "J-1",
+        "H-1B"
+      ],
+      "max_dollar_cap": null,
+      "max_year_cap": 2,
+      "year_counting_rule": "from_arrival_in_status",
+      "source_restriction": "any_source",
+      "saving_clause_exception": false,
+      "saving_clause_exception_cite": null,
+      "pub901_table_ref": "Table 2, income code 19",
+      "note": "Teaching or research at a university, school or research institute."
+    },
     {
       "article_id": "20(1)",
       "category": "student_personal_services",

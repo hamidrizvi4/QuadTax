@@ -8,9 +8,12 @@ from __future__ import annotations
 
 from typing import Dict, List
 
-from src.agents.l6_tax_calc import is_india_standard_deduction
+from src.agents.l6_tax_calc import flat_rate_columns, is_india_standard_deduction
 from src.database.countries import country_name
 from src.orchestrator.state import ReturnStateObject
+
+
+_FLAT_INCOME = {"other": "other income on Form 1042-S"}
 
 
 def _usd(amount: float) -> str:
@@ -97,10 +100,10 @@ class NarrativeGenerator:
             lines.append(f"Minus your deduction ({kind}): {_usd(t.deduction_amount)}.")
             lines.append(f"Taxable income: {_usd(t.taxable_income)}.")
         lines.append(f"Tax from the IRS tables: {_usd(t.eci_tax_liability)}.")
-        if t.fdap_tax_liability > 0:
-            lines.append(
-                f"Tax on dividends and similar income at 30%: {_usd(t.fdap_tax_liability)}."
-            )
+        for column in flat_rate_columns(t.net_fdap_by_type, t.fdap_rates):
+            names = " and ".join(_FLAT_INCOME.get(kind, kind) for kind in column.kinds)
+            treaty = ", the rate in your tax treaty" if column.rate < 0.30 else ""
+            lines.append(f"Tax on {names} at {column.rate:.0%}{treaty}: {_usd(column.tax)}.")
         lines.append(f"Already withheld or paid: {_usd(t.total_withholding_credits)}.")
         lines.append(_result(t.refund_or_owed, "the IRS"))
         return lines

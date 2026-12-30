@@ -89,6 +89,13 @@ class TreatyArticle(BaseModel):
             "e.g. Canada XV: pay over $10,000 is taxable from the first dollar."
         ),
     )
+    lost_if_longer: bool = Field(
+        default=False,
+        description="Teachers: a stay longer than max_year_cap cancels the exemption from day one.",
+    )
+    teaching_only: bool = Field(
+        default=False, description="Teachers: the article covers teaching but not research.",
+    )
     max_year_cap: Optional[int] = Field(
         default=None,
         ge=0,
@@ -144,6 +151,13 @@ class TreatyDocument(BaseModel):
         default=None, description="ISO date the treaty (or last protocol) entered into force."
     )
     saving_clause: SavingClause = Field(default_factory=SavingClause)
+    dividend_rate: Optional[float] = Field(
+        default=None, gt=0.0, lt=0.30,
+        description=(
+            "Tax rate on US dividends paid to an individual living in this country "
+            "(IRS Tax Treaty Table 1). None = no lower rate than the 30% in the law."
+        ),
+    )
     articles: List[TreatyArticle] = Field(default_factory=list)
     notes: List[str] = Field(default_factory=list)
     verified_against_pub901: bool = Field(

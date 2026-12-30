@@ -14,11 +14,11 @@ rounded to whole dollars HERE, once, so the printed lines always add up:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Tuple
+from typing import TYPE_CHECKING, Dict, List, NamedTuple, Tuple
 
 from src.database.tax_year import load_year
 from src.functions.sch_a_nra import choose_deduction, compute_sch_a_nra
-from src.functions.tax_math import TaxCalculator, round_dollar
+from src.functions.tax_math import TaxCalculator, flat_tax, round_dollar
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
@@ -55,6 +55,25 @@ def treaty_exemptions(state: "ReturnStateObject") -> Tuple[float, float]:
         elif benefit.get("category") in SCHOLARSHIP_TREATY_CATEGORIES:
             scholarship += exempt
     return compensation, scholarship
+
+
+class FlatColumn(NamedTuple):
+    """One rate column of Schedule NEC: line 13 is ``amount``, line 14 is ``tax``."""
+
+    rate: float
+    kinds: List[str]
+    amount: float
+    tax: float
+
+
+def flat_rate_columns(amounts: Dict[str, float], rates: Dict[str, float]) -> List[FlatColumn]:
+    """Schedule NEC adds up, taxes and rounds each rate's column on its own."""
+    columns = []
+    for rate in sorted(set(rates.values())):
+        kinds = [kind for kind in amounts if rates[kind] == rate]
+        subtotal = sum(amounts[kind] for kind in kinds)
+        columns.append(FlatColumn(rate, kinds, subtotal, flat_tax(subtotal, rate)))
+    return columns
 
 
 def _whole(value) -> float:
@@ -131,15 +150,17 @@ class TaxCalculationAgent:
         taxable_income = max(0.0, agi - deduction)
 
         # --- 4. Liability ---------------------------------------------------
-        fdap_rate = load_year(current_state.tax_year).sch_nec.default_rate
-        result = TaxCalculator(
+        full_rate = load_year(current_state.tax_year).sch_nec.default_rate
+        rates = {kind: full_rate for kind in net_by_type}
+        if "dividends" in rates and current_state.treaty.dividend_rate:
+            rates["dividends"] = current_state.treaty.dividend_rate
+        eci_tax = TaxCalculator(
             tax_year=current_state.tax_year,
             filing_status=current_state.identity.filing_status,
         ).calculate_tax_liability(
-            eci_taxable_income=taxable_income,
-            fdap_taxable_income=net_fdap,
-            fdap_rate=fdap_rate,
-        )
+            eci_taxable_income=taxable_income, fdap_taxable_income=0.0, fdap_rate=full_rate,
+        )["eci_tax_liability"]
+        fdap_tax = sum(column.tax for column in flat_rate_columns(net_by_type, rates))
 
         # --- 5. State mutation ---------------------------------------------
         tax.line_1a_compensation = line_1a
@@ -147,13 +168,14 @@ class TaxCalculationAgent:
         tax.line_8_scholarship = line_8
         tax.net_fdap = net_fdap
         tax.net_fdap_by_type = net_by_type
+        tax.fdap_rates = rates
         tax.agi = agi
         tax.deduction_amount = deduction
         tax.deduction_type = deduction_type
         tax.taxable_income = taxable_income
-        tax.eci_tax_liability = result["eci_tax_liability"]
-        tax.fdap_tax_liability = result["fdap_tax_liability"]
-        tax.total_tax_liability = result["total_tax_liability"]
+        tax.eci_tax_liability = eci_tax
+        tax.fdap_tax_liability = fdap_tax
+        tax.total_tax_liability = eci_tax + fdap_tax
 
         current_state.mark_layer_complete("L6")
         return current_state

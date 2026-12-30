@@ -54,6 +54,7 @@ ANSWERS = {
         "extras": {"was_married_on_last_day": True},
         "ny": {"has_permanent_abode_in_ny": True, "abode_months_in_year": 9},
         "declarations": {"foreign_financial_account": True},
+        "teaching": {"start_date": "2025-01-10", "qualifies": True, "used_treaty_before": False},
     },
     "no_income": {
         "identity": {
@@ -165,6 +166,46 @@ DOCUMENTS["germany_grant"], ANSWERS["germany_grant"] = _like("germany_researcher
     },
 })
 
-# The engine does not know Germany's teacher/researcher article and stops; the
-# test overrides that to check the forms.
-FORCED = {"germany_researcher"}
+_SCHOLAR = DOCUMENTS["germany_researcher"]
+
+
+def _scholar(country, w2=None, **papers):
+    """The German researcher's papers for someone from another country."""
+    documents = {
+        "passport": {**_SCHOLAR["passport"], "nationality": country, "issuing_country": country},
+        "school": {**_SCHOLAR["school"], "country_of_citizenship": country},
+        "w2s": [{**_SCHOLAR["w2s"][0], **(w2 or {})}],
+    }
+    for name, changes in papers.items():
+        documents[name] = {**documents.get(name, _SCHOLAR.get(name)), **changes}
+    return documents
+
+
+# Stays longer than the two years of Article 22, which cancels it from the first day.
+DOCUMENTS["india_long_stay"], ANSWERS["india_long_stay"] = _like(
+    "germany_researcher", _scholar("IN"),
+    {"teaching": {"start_date": "2025-01-10", "end_date": "2027-06-30", "qualifies": True,
+                  "used_treaty_before": False}},
+)
+
+# The two years of Article 20 ended on February 28, 2025; left the US on May 31.
+DOCUMENTS["france_left_in_may"], ANSWERS["france_left_in_may"] = _like(
+    "germany_researcher",
+    {
+        **_scholar(
+            "FR",
+            {"box_1_wages": 30000, "box_2_fed_withholding": 3000, "box_17_state_income_tax": 1200},
+            school={"program_start_date": "2023-03-06", "program_end_date": "2025-05-31"},
+            i94={
+                "travel_events": [
+                    {"date": "2023-03-01", "kind": "arrival"},
+                    {"date": "2025-05-31", "kind": "departure"},
+                ],
+                "latest_entry_date": "2023-03-01", "days_current_year": 151,
+            },
+        ),
+        "form_1099s": [],
+    },
+    {"extras": {"filed_previous_federal_return": True},
+     "teaching": {"qualifies": True, "used_treaty_before": False}},
+)

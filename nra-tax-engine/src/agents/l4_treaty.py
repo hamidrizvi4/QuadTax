@@ -30,9 +30,16 @@ from pydantic import BaseModel, Field
 
 from src.agents._llm_cache import LLMExtractionCache
 from src.agents._llm_safety import safe_parse
+from src.database.countries import country_name
 from src.functions.code_mapper import FJMQ_VISAS
-from src.functions.treaty_evaluator import TreatyEvaluator
-from src.functions.treaty_schema import AppliedTreatyBenefit, TreatyCategory
+from src.functions.tax_math import round_dollar
+from src.functions.travel_days import parse_date
+from src.functions.treaty_evaluator import (
+    TreatyEvaluator,
+    teaching_period_end,
+    teaching_share,
+)
+from src.functions.treaty_schema import AppliedTreatyBenefit, TreatyCategory, TreatyDocument
 from src.llm_config import PRIMARY_MODEL, SECONDARY_MODEL
 
 if TYPE_CHECKING:
@@ -196,6 +203,7 @@ class TreatyAgent:
         """
         evaluator = TreatyEvaluator(tax_year=current_state.tax_year)
         iso2 = _resolve_country_to_iso2(tax_residence_country)
+        self._set_dividend_rate(evaluator.country(iso2) if iso2 else None, current_state)
 
         # Resident aliens: only run the evaluator when the country has at least
         # one saving-clause-exception article. Otherwise short-circuit.
@@ -219,6 +227,16 @@ class TreatyAgent:
             category = self._category_from_visa(current_state)
 
         gross_by_category = self._gross_by_category(category, iso2, current_state)
+        if gross_by_category.get("teaching_research"):
+            gross_by_category["teaching_research"] = self._teacher_pay_in_treaty_period(
+                evaluator, iso2, gross_by_category["teaching_research"], current_state
+            )
+        if _visa(current_state) == "H-1B" and evaluator.teaching_article(iso2):
+            current_state.notices.append(
+                f"Do you teach or do research at a university? The US-{country_name(iso2)} treaty "
+                "may then make your pay tax-free for a limited time. QuadTax applies that rule "
+                "only on a J-1 visa, so ask your payroll office."
+            )
         if not any(gross_by_category.values()):
             current_state.mark_layer_complete("L4")
             return current_state
@@ -232,23 +250,87 @@ class TreatyAgent:
             is_us_source_by_category=self._is_us_source_map(gross_by_category),
         )
 
-        doc = evaluator.country(iso2)
-        if (
-            category == "teaching_research"
-            and gross_by_category.get(category)
-            and doc is not None
-            and not any(a.category == "teaching_research" for a in doc.articles)
-        ):
-            current_state.requires_human_review.append(
-                f"The US-{doc.country_name} treaty may make a professor's or researcher's pay "
-                "tax-free for a limited time, and QuadTax does not know that rule yet. Without it "
-                "the return could charge too much tax. Ask your payroll office or see IRS "
-                "Publication 901, Table 2."
-            )
-
         self._mutate_state(current_state, iso2, benefits)
         current_state.mark_layer_complete("L4")
         return current_state
+
+    @staticmethod
+    def _set_dividend_rate(doc: Optional[TreatyDocument], state: "ReturnStateObject") -> None:
+        """Treaty rate on dividends. Without one the 30% of IRC §871(a) stays."""
+        state.treaty.dividend_rate = (
+            doc.dividend_rate
+            if doc and doc.treaty_in_force and state.residency.status == "nonresident_alien"
+            else None
+        )
+
+    @staticmethod
+    def _teacher_pay_in_treaty_period(
+        evaluator: TreatyEvaluator, iso2: str, pay: float, state: "ReturnStateObject"
+    ) -> float:
+        """The part of a professor's or researcher's pay that the treaty article covers.
+
+        Says in plain words why, whenever that is not all of it.
+        """
+        facts, say = state.teaching, state.notices.append
+        article = evaluator.teaching_article(iso2)
+        country = country_name(iso2)
+        if article is None:
+            if evaluator.country(iso2) is not None:
+                say(
+                    f"The US-{country} treaty has no tax-free rule for the pay of professors "
+                    "and researchers, so your pay is taxed."
+                )
+            return 0.0
+        rule = f"Article {article.article_id} of the US-{country} treaty"
+        work = "teaching" if article.teaching_only else "teaching or research"
+        if not facts.qualifies:
+            say(
+                f"{rule} makes pay tax-free only for {work} at a university, school or research "
+                f"institute, by someone who lived in {country} right before the stay. You said "
+                "that is not your case, so your pay is taxed."
+            )
+            return 0.0
+        if facts.used_treaty_before:
+            state.requires_human_review.append(
+                f"You used a tax treaty on an earlier US stay. {rule} may then be shorter or not "
+                "available at all, so we taxed your pay in full. Ask your payroll office or a tax "
+                "professional before you mail this return: you may owe less."
+            )
+            return 0.0
+        start, end = parse_date(facts.start_date), parse_date(facts.end_date)
+        if start is None or end is None:
+            return 0.0
+
+        share = teaching_share(article, start, end, state.tax_year)
+        last_day = teaching_period_end(article, start)
+        ended = f"{last_day:%B} {last_day.day}, {last_day.year}"
+        if share >= 1:
+            return pay
+        if end > last_day and article.lost_if_longer:
+            say(
+                f"You plan to stay longer than {article.max_year_cap} years. {rule} then gives "
+                "no tax-free pay at all, from the first day, so your pay is taxed. Did an earlier "
+                "return use this article? Then correct it with Form 1040-X."
+            )
+            return 0.0
+        if share <= 0:
+            say(
+                f"{rule} makes {work} pay tax-free for {article.max_year_cap} years. Yours ended "
+                f"on {ended}, so your pay is taxed."
+            )
+            return 0.0
+        by_employer = float(state.income.school_treaty_exempt_pay)
+        if 0 < by_employer < pay:
+            exempt, how = by_employer, "as your Form 1042-S shows"
+        else:
+            exempt, how = pay * share, (
+                "counting your pay evenly over the days. Compare that with your pay stubs"
+            )
+        say(
+            f"Your {article.max_year_cap} tax-free years under {rule} ended on {ended}. "
+            f"${round_dollar(exempt):,} of your ${round_dollar(pay):,} pay is tax-free, {how}."
+        )
+        return exempt
 
     @staticmethod
     def _mutate_state(

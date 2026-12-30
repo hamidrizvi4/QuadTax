@@ -20,49 +20,56 @@ module never writes to a shaded box.
 
 Students' scholarships are NOT reported here: for F/J/M/Q filers they are
 effectively connected income (IRC §871(c)) and go on 1040-NR line 8. The 14% on
-a 1042-S is only a withholding rate. What lands here is dividends, royalties and
-other passive income, all in the 30% column.
+a 1042-S is only a withholding rate. What lands here is dividends (at the filer's
+treaty rate, if the treaty has one), royalties and other passive income at 30%.
 
-Key names below match the line numbers actually printed on the vendored
-PDF (confirmed against assets/templates/2025/f1040nrn_fields.json's
-AcroForm hierarchy, e.g. "...Line11[0]..." for gambling) — NOT a generic
-guess at Schedule NEC's layout. Earlier revisions of this file used
-different line numbers for several of these (dividends/interest/royalties/
-gambling/totals) that didn't match this year's actual form; if the IRS
-reflows the form in a future year, re-verify against the new PDF's own
-field-name hierarchy rather than trusting these numbers to still be right.
+A lower treaty rate needs no Form 8833 (Reg. §301.6114-1(c)(1)) and no row in
+Schedule OI item L, which lists tax-free income only.
 
-Not supported (blank): the 10%/15%/treaty-rate columns, gambling (code 28 is
-listed under "Other"), and Part II capital gains.
+Key names match the line numbers printed on the vendored PDF and the suffix its
+column: ``_10``, ``_15``, ``_30`` and ``_other`` (the first sub-column of (d)).
+
+Not supported (blank): gambling (code 28 is listed under "Other"), Part II capital
+gains, and more than one rate that has no column of its own.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.agents.l6_tax_calc import flat_rate_columns
 from src.assembly.forms._common import full_name, money
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
 
+_PRINTED_RATES = {"10", "15", "30"}
+_LINES = {
+    "dividends": "line_1a_dividends",
+    "interest": "line_2c_interest",
+    "royalties": "line_5_royalties",
+    "other": "line_12_other",
+}
+
 
 def compute_field_map(state: "ReturnStateObject") -> dict:
-    ident = state.identity
-    by_type = state.tax.net_fdap_by_type
-    other = by_type.get("other", 0.0)
-    fdap_tax = state.tax.fdap_tax_liability
-
-    return {
+    ident, tax = state.identity, state.tax
+    out = {
         "header_name": full_name(ident),
         "header_identifying_number": ident.primary_tin,
-        "line_1a_dividends_30": money(by_type.get("dividends", 0.0)),
-        "line_2c_interest_30": money(by_type.get("interest", 0.0)),
-        "line_5_royalties_30": money(by_type.get("royalties", 0.0)),
-        "line_12_other_specify": "Income reported on Form 1042-S" if other else "",
-        "line_12_other_30": money(other),
-        "line_13_subtotal_30": money(state.tax.net_fdap),
-        # Line 14 is the tax on line 13; the single 30% column makes it equal to
-        # line 15, which also goes on 1040-NR line 23a.
-        "line_14_tax_30": money(fdap_tax),
-        "line_15_tax_total": money(fdap_tax),
+        "line_12_other_specify": (
+            "Income reported on Form 1042-S" if tax.net_fdap_by_type.get("other") else ""
+        ),
+        # Line 15 also goes on 1040-NR line 23a.
+        "line_15_tax_total": money(tax.fdap_tax_liability),
     }
+    for column in flat_rate_columns(tax.net_fdap_by_type, tax.fdap_rates):
+        percent = str(round(column.rate * 100))
+        suffix = percent if percent in _PRINTED_RATES else "other"
+        if suffix == "other":
+            out["header_other_rate"] = percent
+        for kind in column.kinds:
+            out[f"{_LINES[kind]}_{suffix}"] = money(tax.net_fdap_by_type[kind])
+        out[f"line_13_subtotal_{suffix}"] = money(column.amount)
+        out[f"line_14_tax_{suffix}"] = money(column.tax)
+    return out

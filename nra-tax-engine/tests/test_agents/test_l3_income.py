@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.agents.l3_income import IncomeAgent, W2Data, Form1042SData
+from src.intake.document_extractor import Form1042SExtracted, OcrResult
 from src.orchestrator.state import ReturnStateObject
 
 
@@ -315,3 +316,25 @@ class TestIncomeAgent:
         # successfully, whether sequential or concurrent.
         assert "L3" not in state.completed_layers
         assert state.income.total_w2_wages == 0.0
+
+
+def test_income_that_is_tax_free_by_law_is_not_taxed():
+    """Box 3a 02, 03 and 05: exempt under the Code, foreign source, portfolio interest."""
+    documents = OcrResult(form_1042s=[
+        Form1042SExtracted(income_code=1, gross_income=400, exemption_code="05"),
+        Form1042SExtracted(income_code=6, gross_income=90, exemption_code="02"),
+        Form1042SExtracted(income_code=6, gross_income=700, exemption_code="00"),
+        Form1042SExtracted(income_code=36, gross_income=50, exemption_code="00"),
+        Form1042SExtracted(income_code=19, gross_income=5000, exemption_code="04"),
+        Form1042SExtracted(income_code=16, gross_income=800, exemption_code="04"),
+    ])
+    state = ReturnStateObject(tax_year=2025)
+    state.residency.visa_type = "J-1"
+    income = IncomeAgent().process_income(
+        w2_ocr_texts=[], form_1042s_ocr_texts=[], requires_services=False,
+        is_qualified_expense=False, current_state=state, documents=documents,
+    ).income
+    assert income.exempt_interest_total == 400
+    assert income.fdap_by_type == {"dividends": 700, "interest": 0, "royalties": 0, "other": 50}
+    assert income.fdap_taxable_total == 750
+    assert (income.school_treaty_exempt, income.school_treaty_exempt_pay) == (5800, 5000)

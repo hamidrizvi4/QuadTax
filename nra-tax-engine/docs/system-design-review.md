@@ -86,10 +86,12 @@ not by the PDFs. Run one worker per core.
 
 - The 2025 versions of Schedule 1 (Form 1040), NY IT-2 and NY IT-201 are missing from
   `assets/templates/2025/`. A notice tells the filer when one is needed.
-- Teacher and researcher treaty articles exist only for China; others stop for review
-  when there is pay.
-- Reduced treaty rates on dividends are not applied; the engine uses 30% and says so.
-- The New York household credit amounts need a check against the 2025 instructions.
+- Teacher and researcher articles (38 countries) apply to J-1 visas. Someone who used a
+  treaty on an earlier stay is stopped for review: the effect differs by treaty.
+- Treaty rates cover dividends. Interest and royalties stay at 30%, and a notice says so.
+- The treaty articles and rates come from the tables of IRS Publication 901 as two
+  university payroll offices and two rate services reproduce them, because irs.gov could
+  not be read directly. A CPA should compare them with the current publication once a year.
 - Of a W-2 with two state lines, only one state is read.
 - Yonkers nonresident earnings tax (Form Y-203) is not produced.
 - Dual-status years are not automated.

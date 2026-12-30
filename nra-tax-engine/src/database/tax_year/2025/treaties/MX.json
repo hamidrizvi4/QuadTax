@@ -8,6 +8,7 @@
     "cite": "Article 1(4)",
     "exception_paragraph": null
   },
+  "dividend_rate": 0.1,
   "articles": [
     {
       "article_id": "21",
@@ -29,7 +30,7 @@
     }
   ],
   "notes": [
-    "AUDIT 2025-05-19: Verified Article 21 (foreign-source remittances only) against IRS Pub 901 Table 2 (Mexico) and US-Mexico Income Tax Convention (1992) Article 21. Despite Mexico being a top source country, the treaty has NO US-source student wage exemption \u2014 common point of confusion."
+    "AUDIT 2025-05-19: Verified Article 21 (foreign-source remittances only) against IRS Pub 901 Table 2 (Mexico) and US-Mexico Income Tax Convention (1992) Article 21. Despite Mexico being a top source country, the treaty has NO US-source student wage exemption — common point of confusion."
   ],
   "verified_against_pub901": true
 }

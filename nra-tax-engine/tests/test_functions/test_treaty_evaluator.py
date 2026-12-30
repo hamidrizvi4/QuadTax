@@ -33,18 +33,6 @@ class TestChinaTreaty:
         assert b.requires_form_8833 is False  # waived for students: Reg. 301.6114-1(c)
         assert b.applies_after_saving_clause is False
 
-    def test_china_art_19_3yr_expires(self, evaluator):
-        """Chinese J-1 researcher in year 4 — Art 19 (3-year cap) no longer applies."""
-        benefits = evaluator.evaluate(
-            country="CN",
-            visa_type="J-1",
-            residency_status="nonresident_alien",
-            years_since_arrival=4,
-            gross_by_category={"teaching_research": 60000.0},
-            is_us_source_by_category={"teaching_research": True},
-        )
-        assert benefits == []
-
     def test_china_art_19_within_window(self, evaluator):
         """Chinese J-1 researcher in year 2 — Art 19 fully exempts."""
         benefits = evaluator.evaluate(
@@ -81,17 +69,16 @@ class TestChinaTreaty:
         assert any(b.article_id == "20(c)" for b in benefits)
         assert any(b.applies_after_saving_clause for b in benefits)
 
-    def test_china_art_19_does_not_survive_saving_clause(self, evaluator):
-        """Article 19 (teaching) does NOT have a saving-clause exception."""
+    def test_china_art_19_survives_saving_clause(self, evaluator):
+        """US-China protocol paragraph 2: also a resident alien keeps Article 19."""
         benefits = evaluator.evaluate(
             country="CN",
             visa_type="J-1",
             residency_status="resident_alien",
-            years_since_arrival=2,
+            years_since_arrival=3,
             gross_by_category={"teaching_research": 60000.0},
         )
-        # Either no benefits or none for Art 19.
-        assert all(b.article_id != "19" for b in benefits)
+        assert [b.article_id for b in benefits] == ["19"]
 
 
 class TestIndiaTreaty:

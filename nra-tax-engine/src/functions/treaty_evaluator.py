@@ -14,6 +14,8 @@ The evaluator handles:
     * Source restrictions — ``us_source_only`` / ``foreign_source_only`` /
       ``any_source``.
     * Dollar caps (capped per year) and year caps (window from arrival).
+    * Teachers and researchers, whose years run from date to date:
+      :func:`teaching_share` says which part of the year's pay is inside them.
     * Visa-type filtering (e.g. ``F-1`` student articles do not apply to
       ``J-1`` researchers).
     * Which claims need Form 8833 (almost none, see ``_needs_form_8833``).
@@ -23,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Dict, FrozenSet, List, Optional, Union
@@ -54,6 +57,40 @@ def _treaty_countries(tax_year: int) -> FrozenSet[str]:
 def has_treaty(iso2: str, tax_year: int = 2025) -> bool:
     """True when this country has a treaty file, i.e. its residents may claim something."""
     return iso2.upper() in _treaty_countries(tax_year)
+
+
+def teaching_period_end(article: TreatyArticle, start: date) -> date:
+    """Last day the article covers someone who arrived on ``start``."""
+    year = start.year + (article.max_year_cap or 0)
+    try:
+        return start.replace(year=year) - timedelta(days=1)
+    except ValueError:  # arrived on February 29
+        return date(year, 2, 28)
+
+
+def teaching_share(article: TreatyArticle, start: date, end: date, tax_year: int) -> float:
+    """Part of the year's pay that a teacher article exempts, counted in days.
+
+    ``start`` and ``end`` are the first and the planned last day of this stay in the US.
+    """
+    last_day = teaching_period_end(article, start)
+    if end > last_day and article.lost_if_longer:
+        return 0.0
+    first = max(start, date(tax_year, 1, 1))
+    last = max(first, min(end, date(tax_year, 12, 31)))
+    if last_day >= last:
+        return 1.0
+    if last_day < first:
+        return 0.0
+    return ((last_day - first).days + 1) / ((last - first).days + 1)
+
+
+@lru_cache
+def teacher_countries(tax_year: int = 2025) -> Dict[str, TreatyArticle]:
+    """Country code → its article for professors, teachers and researchers."""
+    evaluator = TreatyEvaluator(tax_year)
+    found = {iso2: evaluator.teaching_article(iso2) for iso2 in evaluator.countries}
+    return {iso2: article for iso2, article in found.items() if article is not None}
 
 
 class TreatyEvaluator:
@@ -119,6 +156,13 @@ class TreatyEvaluator:
         """Look up a country by ISO2 code (case-insensitive)."""
         return self.countries.get(iso2.upper())
 
+    def teaching_article(self, iso2: str) -> Optional[TreatyArticle]:
+        """The country's article for professors, teachers and researchers, if it has one."""
+        doc = self.country(iso2)
+        if doc is None or not doc.treaty_in_force:
+            return None
+        return next((a for a in doc.articles if a.category == "teaching_research"), None)
+
     # ------------------------------------------------------------------
     # Article eligibility
     # ------------------------------------------------------------------
@@ -145,7 +189,12 @@ class TreatyEvaluator:
         if article.source_restriction == "foreign_source_only" and is_us_source is True:
             return False
 
-        if article.max_year_cap is not None and years_since_arrival > article.max_year_cap:
+        # A teacher's years run from date to date: the caller passes only the pay inside them.
+        if (
+            article.category != "teaching_research"
+            and article.max_year_cap is not None
+            and years_since_arrival > article.max_year_cap
+        ):
             return False
 
         # Saving clause: when filer is a resident alien, only saving-clause-exception
@@ -189,7 +238,8 @@ class TreatyEvaluator:
             years_since_arrival: Calendar years counted from first US arrival.
             gross_by_category: Dict mapping each :data:`TreatyCategory` to the gross
                 US-source (or specified-source) amount the filer is claiming an
-                exemption against.
+                exemption against. For ``teaching_research``: only the pay inside the
+                treaty period (see :func:`teaching_share`).
             is_us_source_by_category: Optional override for source classification
                 of each category. When omitted, the evaluator assumes US-source
                 for ``student_personal_services`` and ``teaching_research``,

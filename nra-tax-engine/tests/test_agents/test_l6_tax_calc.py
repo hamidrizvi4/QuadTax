@@ -132,3 +132,26 @@ class TestTaxCalculationAgent:
         # below the full $15,750 a non-dependent would get.
         assert updated_state.tax.deduction_amount == 3450.0
         assert updated_state.tax.deduction_amount < 15750.0
+
+
+class TestTreatyDividendRate:
+    @staticmethod
+    def _tax(rate, **by_type):
+        state = ReturnStateObject(tax_year=2025)
+        state.treaty.dividend_rate = rate
+        state.income.fdap_by_type = by_type
+        state.income.fdap_taxable_total = sum(by_type.values())
+        return TaxCalculationAgent().process_tax(state).tax
+
+    def test_only_dividends_get_the_treaty_rate(self):
+        tax = self._tax(0.15, dividends=1000.0, royalties=500.0, interest=100.0)
+        assert tax.fdap_rates == {"dividends": 0.15, "royalties": 0.30, "interest": 0.30}
+        assert tax.fdap_tax_liability == 150 + 180
+
+    def test_each_column_is_rounded_on_its_own(self):
+        # 15% of 103 = 15.45 → 15; 30% of 105 = 31.50 → 32.
+        assert self._tax(0.15, dividends=103.0, other=105.0).fdap_tax_liability == 47
+
+    def test_without_a_treaty_rate_everything_is_30_percent(self):
+        tax = self._tax(None, dividends=1000.0, other=100.0)
+        assert tax.fdap_tax_liability == 330

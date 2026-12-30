@@ -33,6 +33,7 @@ from src.functions import estimated_tax_penalty as etp_module
 from src.functions import itin_eligibility as itin_module
 from src.functions.amt_calculator import AMTCalculator
 from src.functions.travel_days import stays_in_year
+from src.functions.treaty_evaluator import has_treaty
 from src.intake.document_extractor import OcrResult
 from src.orchestrator import validators as validators_module
 from src.orchestrator.audit import record as audit_record
@@ -298,6 +299,14 @@ class TaxEngine:
                 "your first year on a student or exchange visa. That is right if you came on "
                 "another visa before, for example as a tourist. If not, correct the year: it "
                 "decides whether you are a nonresident."
+            )
+
+        flat = [k for k in ("interest", "royalties") if state.tax.net_fdap_by_type.get(k)]
+        if flat and has_treaty(state.identity.country_of_tax_residence, state.tax_year):
+            state.notices.append(
+                f"Your {' and '.join(flat)} are taxed at the full 30%. Your tax treaty may set a "
+                "lower rate, which QuadTax does not apply: it knows the treaty rates for dividends "
+                "only. See IRS Tax Treaty Table 1."
             )
 
         gap = state.income.school_treaty_exempt - state.tax.line_1k_treaty_exempt

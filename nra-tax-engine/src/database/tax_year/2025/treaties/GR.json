@@ -8,9 +8,27 @@
     "cite": null,
     "exception_paragraph": null
   },
+  "dividend_rate": null,
   "articles": [
     {
       "article_id": "XII",
+      "category": "teaching_research",
+      "covered_visas": [
+        "J-1",
+        "H-1B"
+      ],
+      "max_dollar_cap": null,
+      "max_year_cap": 3,
+      "year_counting_rule": "from_arrival_in_status",
+      "source_restriction": "any_source",
+      "saving_clause_exception": false,
+      "saving_clause_exception_cite": null,
+      "pub901_table_ref": "Table 2, income code 19",
+      "note": "Teaching only: research is not covered.",
+      "teaching_only": true
+    },
+    {
+      "article_id": "XIII",
       "category": "student_personal_services",
       "covered_visas": [
         "F-1",
@@ -25,11 +43,11 @@
       "saving_clause_exception": false,
       "saving_clause_exception_cite": null,
       "pub901_table_ref": "Table 2/3, Greece",
-      "note": "Older 1950s treaty \u2014 only foreign-source remittances covered."
+      "note": "Older 1950s treaty — only foreign-source remittances covered."
     }
   ],
   "notes": [
-    "AUDIT 2025-05-19: Verified Article XII (foreign-source remittances only, no saving clause \u2014 predates the modern model treaty) against IRS Pub 901 Table 2 (Greece) and US-Greece Income Tax Convention (1950, entered into force 1953) Article XII. The treaty is one of the oldest in the US network and has no saving-clause exception."
+    "Article XIII (students) covers money from abroad only. Article XII covers professors and teachers."
   ],
   "verified_against_pub901": true
 }

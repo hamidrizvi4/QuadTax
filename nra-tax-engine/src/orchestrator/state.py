@@ -420,6 +420,9 @@ class IncomeState(BaseModel):
         description="Every employer that withheld Social Security or Medicare tax.",
     )
 
+    school_treaty_exempt_pay: float = Field(
+        default=0.0, ge=0.0, description="The part of school_treaty_exempt that is pay for work.",
+    )
     school_treaty_exempt: float = Field(
         default=0.0, ge=0.0,
         description="Income a 1042-S marks as exempt under a treaty (box 3a code 04).",
@@ -436,6 +439,21 @@ class IncomeState(BaseModel):
     ny_scholarship: float = Field(
         default=0.0, ge=0.0,
         description="The part of scholarship_eci_total from a New York school.",
+    )
+
+
+class TeachingState(BaseModel):
+    """What a professor or researcher told us about this stay (treaty teacher articles)."""
+
+    start_date: Optional[str] = Field(default=None, description="First day of this US stay.")
+    end_date: Optional[str] = Field(default=None, description="Planned last day of this US stay.")
+    qualifies: Optional[bool] = Field(
+        default=None,
+        description="Works at a university, school or research institute, and lived in the "
+        "treaty country right before the stay.",
+    )
+    used_treaty_before: Optional[bool] = Field(
+        default=None, description="Used a US tax treaty on an earlier stay.",
     )
 
 
@@ -507,6 +525,10 @@ class TreatyState(BaseModel):
             "rate_override, applies_after_saving_clause, requires_form_8833, explanation. "
             "Multi-article countries (China, India) will have multiple entries."
         ),
+    )
+
+    dividend_rate: Optional[float] = Field(
+        default=None, description="Treaty rate on US dividends; None = the 30% in the law.",
     )
 
     prior_months_claimed: Optional[int] = Field(
@@ -728,6 +750,9 @@ class TaxCalculatedState(BaseModel):
     )
     net_fdap_by_type: dict = Field(
         default_factory=dict, description="``net_fdap`` split by Schedule NEC line group.",
+    )
+    fdap_rates: dict = Field(
+        default_factory=dict, description="Tax rate of each line group in ``net_fdap_by_type``.",
     )
 
     deduction_amount: float = Field(
@@ -989,6 +1014,7 @@ class ReturnStateObject(BaseModel):
         default_factory=IncomeState,
         description="L3 output: classified and categorized income.",
     )
+    teaching: TeachingState = Field(default_factory=TeachingState)
     treaty: TreatyState = Field(
         default_factory=TreatyState,
         description="L6 output (part 1): treaty eligibility and exemptions.",

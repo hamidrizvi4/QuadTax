@@ -87,6 +87,10 @@ SCENARIOS: List[Dict[str, Any]] = [
             "requires_services": True,
             "is_qualified_expense": False,
         },
+        "teaching": {
+            "start_date": "2024-09-01", "end_date": "2026-08-31",
+            "qualifies": True, "used_treaty_before": False,
+        },
         "ocr": {"i94": "dummy", "w2s": ["dummy"], "f1042s": []},
         "mocked_llm": {
             "I94DayCountParams": {

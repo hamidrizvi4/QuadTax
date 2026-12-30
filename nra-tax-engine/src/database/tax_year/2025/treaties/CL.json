@@ -1,0 +1,36 @@
+{
+  "country_name": "Chile",
+  "iso2": "CL",
+  "treaty_in_force": true,
+  "treaty_effective_date": "2024-01-01",
+  "saving_clause": {
+    "exists": true,
+    "cite": "Protocol paragraph 1",
+    "exception_paragraph": null
+  },
+  "dividend_rate": 0.15,
+  "articles": [
+    {
+      "article_id": "20",
+      "category": "foreign_source_remittance",
+      "covered_visas": [
+        "F-1",
+        "J-1",
+        "M-1",
+        "Q-1"
+      ],
+      "max_dollar_cap": null,
+      "max_year_cap": null,
+      "year_counting_rule": "none",
+      "source_restriction": "foreign_source_only",
+      "saving_clause_exception": false,
+      "saving_clause_exception_cite": null,
+      "pub901_table_ref": "Publication 901, Chile",
+      "note": "Money from abroad for living and study only. No rule for US pay or for teachers."
+    }
+  ],
+  "notes": [
+    "In force since 2023-12-19 (IRS Publication 901, Rev. 9-2024)."
+  ],
+  "verified_against_pub901": true
+}

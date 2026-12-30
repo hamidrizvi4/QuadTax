@@ -1349,6 +1349,9 @@
             ],
             "description": "Set to a populated object when the filer has any NY footprint."
           },
+          "teaching": {
+            "$ref": "#/components/schemas/IntakeTeaching"
+          },
           "fica": {
             "$ref": "#/components/schemas/IntakeFICA"
           },
@@ -1565,6 +1568,64 @@
         ],
         "title": "IntakeStay",
         "description": "One stay in the US."
+      },
+      "IntakeTeaching": {
+        "properties": {
+          "start_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Date",
+            "description": "First day of this US stay."
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Date",
+            "description": "Planned last day of this US stay."
+          },
+          "qualifies": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Qualifies",
+            "description": "Works at a university, school or research institute, and lived in the treaty country right before the stay."
+          },
+          "used_treaty_before": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Treaty Before",
+            "description": "Used a US tax treaty on an earlier stay."
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "IntakeTeaching",
+        "description": "This US stay of a professor or researcher. Their treaty article depends on it."
       },
       "OcrResult": {
         "properties": {

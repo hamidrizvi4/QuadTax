@@ -267,3 +267,21 @@ class TestDualStatusDetection:
         )
         assert result["is_dual_status"] is False
         assert result["status"] == "resident_alien"
+
+
+def test_days_of_earlier_exempt_years_do_not_count():
+    """§7701(b)(3)(D): a researcher in the third calendar year counts only this year's days."""
+    def status(days, first_year, subtype="teacher_researcher", visa="J-1"):
+        return SubstantialPresenceCalculator().evaluate_residency(
+            tax_year=2025, visa_type=visa, first_us_arrival_year=first_year,
+            days_present_current_year=days, days_present_minus_1=366, days_present_minus_2=306,
+            visa_subtype=subtype,
+        )["status"]
+
+    assert status(151, 2023) == "nonresident_alien"
+    assert status(183, 2023) == "resident_alien"
+    # Fourth year: 2024 was not exempt any more, 2023 still was: 61 + 366 // 3 = 183.
+    assert status(61, 2022) == "resident_alien"
+    assert status(60, 2022) == "nonresident_alien"
+    # A student's sixth year, after five exempt ones.
+    assert status(182, 2020, "student", "F-1") == "nonresident_alien"

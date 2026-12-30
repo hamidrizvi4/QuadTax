@@ -57,11 +57,7 @@ if TYPE_CHECKING:
 def _fmt_money_always(value) -> str:
     """Like _fmt_money but never collapses $0 to blank (for "do not leave
     blank" lines, e.g. IT-203 line 56 sales/use tax)."""
-    try:
-        rounded = round(float(value or 0))
-    except (TypeError, ValueError):
-        rounded = 0
-    return str(rounded)
+    return _fmt_money(value) or "0"
 
 
 def _fmt_mmddyyyy(iso_date) -> str:

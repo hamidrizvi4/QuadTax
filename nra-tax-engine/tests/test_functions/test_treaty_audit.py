@@ -1,13 +1,20 @@
-"""Every country's student rules, pinned to the tables the IRS publishes.
+"""Every country's treaty rules, pinned to the tables the IRS publishes.
 
 Sources: IRS Publication 4011, "Countries With Treaty Benefits" for income codes 20 (pay
 for work during study) and 16 (scholarships); IRS Tax Treaty Table 2; and the country text
 of Publication 901 for treaties that exempt only money sent from abroad.
 """
 
+from datetime import date
+
 import pytest
 
-from src.functions.treaty_evaluator import TreatyEvaluator
+from src.functions.treaty_evaluator import (
+    TreatyEvaluator,
+    teacher_countries,
+    teaching_period_end,
+    teaching_share,
+)
 
 COUNTRIES = TreatyEvaluator(tax_year=2025).countries
 
@@ -70,15 +77,67 @@ def test_terminated_and_suspended_treaties():
         assert COUNTRIES[iso].articles == []
 
 
-def test_only_china_keeps_the_teacher_article():
-    """Other countries' teachers stop for review until their articles are added."""
-    teachers = {
-        iso: a.max_year_cap
-        for iso, doc in COUNTRIES.items()
-        for a in doc.articles
-        if a.category == "teaching_research"
-    }
-    assert teachers == {"CN": 3}
+# Income code 19. Articles and years as in the payroll tables of Kansas State and the
+# University of Michigan; the three-year, teaching-only and "lost" rules as in Pub. 901.
+TEACHERS = {
+    "AM": "VI(1)", "AZ": "VI(1)", "BD": "21(1)", "BE": "19(2)", "BG": "19(2)", "BY": "VI(1)",
+    "CN": "19", "CZ": "21(5)", "DE": "20(1)", "EG": "22", "FR": "20", "GB": "20A", "GE": "VI(1)",
+    "GR": "XII", "ID": "20", "IL": "23", "IN": "22", "IT": "20", "JM": "22", "KG": "VI(1)",
+    "KR": "20", "LU": "21(2)", "MD": "VI(1)", "NL": "21(1)", "NO": "15", "PH": "21", "PK": "XII",
+    "PL": "17", "PT": "22", "RO": "19", "SI": "20(3)", "SK": "21(5)", "TH": "23", "TJ": "VI(1)",
+    "TM": "VI(1)", "TT": "18", "UZ": "VI(1)", "VE": "21(3)",
+}
+
+
+def test_teacher_articles():
+    teachers = teacher_countries(2025)
+    assert {iso: a.article_id for iso, a in teachers.items()} == TEACHERS
+    assert {iso for iso, a in teachers.items() if a.max_year_cap == 3} == {"CN", "GR"}
+    assert {a.max_year_cap for a in teachers.values()} == {2, 3}
+    assert {iso for iso, a in teachers.items() if a.lost_if_longer} == {"GB", "IN", "LU", "NL", "TH"}
+    assert {iso for iso, a in teachers.items() if a.teaching_only} == {"GR", "PK"}
+
+
+# IRS Tax Treaty Table 1 (Rev. May 2023), dividends paid by US corporations to individuals.
+DIVIDENDS = {
+    10: "BG CN JP MX RO",
+    15: "AT AU BB BD BE CA CH CL CY CZ DE DK EE EG ES FI FR GB ID IE IS IT JM KR KZ LK LT LU LV "
+        "MA MT NL NO NZ PL PT SE SI SK TH UA VE ZA",
+    20: "TN TR",
+    25: "IL IN PH",
+    30: "AM AZ BY GE GR HU KG MD PK RU TJ TM TT UZ",
+}
+
+
+def test_dividend_rates():
+    expected = {iso: rate for rate, isos in DIVIDENDS.items() for iso in isos.split()}
+    assert {iso: round((doc.dividend_rate or 0.30) * 100) for iso, doc in COUNTRIES.items()} == expected
+
+
+D = date.fromisoformat
+
+
+@pytest.mark.parametrize("iso,start,end,share", [
+    ("DE", "2025-01-10", "2026-05-20", 1),            # all of it inside two years
+    ("DE", "2023-08-15", "2025-05-10", 1),            # third calendar year, still inside
+    ("DE", "2023-08-15", "2026-08-14", 226 / 365),    # last free day is August 14, 2025
+    ("IN", "2023-08-15", "2025-08-14", 1),            # exactly two years
+    ("IN", "2023-08-15", "2025-08-15", 0),            # one day more loses everything
+    ("DE", "2022-08-15", "2025-12-31", 0),            # over since August 2024
+    ("CN", "2022-09-01", "2026-12-31", 243 / 365),    # three years, to August 31, 2025
+    ("GR", "2023-02-01", "2025-12-31", 1),
+    ("NO", "2024-02-29", "2027-01-01", 1),            # to February 28, 2026
+    ("NO", "2025-07-01", "2025-12-31", 1),
+])
+def test_teacher_years_run_from_date_to_date(iso, start, end, share):
+    article = teacher_countries(2025)[iso]
+    assert teaching_share(article, D(start), D(end), 2025) == pytest.approx(share)
+
+
+def test_leap_day_arrival():
+    article = teacher_countries(2025)["NO"]
+    assert teaching_period_end(article, D("2024-02-29")) == D("2026-02-28")
+    assert teaching_period_end(article, D("2024-03-01")) == D("2026-02-28")
 
 
 @pytest.mark.parametrize("pay,exempt", [(10_000, 10_000), (10_000.01, 0)])

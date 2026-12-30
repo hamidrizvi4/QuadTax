@@ -98,27 +98,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Callable, List
 
 from src.assembly.forms._common import apartment, mailing_address
+from src.assembly.forms._common import money as _fmt_money
 from src.orchestrator.state import FicaEmployer
 
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
-
-
-def _fmt_money(value) -> str:
-    """Format money for IRS forms: whole-dollar, no commas, empty for zero/blank.
-
-    Matches the convention used by every other form populator (see
-    form_1040nr.py, schedule_a.py, etc.) — without this, a raw Python float
-    like ``2295.0`` gets written to the PDF as the literal string "2295.0"
-    instead of "2295".
-    """
-    if value in (None, ""):
-        return ""
-    try:
-        rounded = round(float(value))
-    except (TypeError, ValueError):
-        return ""
-    return "" if rounded == 0 else str(rounded)
 
 
 def claims(state: "ReturnStateObject") -> List[FicaEmployer]:

@@ -26,7 +26,7 @@ from src.agents._llm_cache import LLMExtractionCache
 from src.agents.l1_residency import I94DayCountParams, ResidencyAgent
 from src.agents.l3_income import IncomeAgent, W2Data
 from src.agents.l4_treaty import TreatyAgent, TreatyCategoryMapping
-from src.orchestrator.state import ReturnStateObject
+from src.orchestrator.state import ReturnStateObject, TeachingState
 
 
 def _client_returning(parsed):
@@ -242,6 +242,9 @@ class TestL4TreatyCaching:
         state.residency.exempt_visa_type = "J-1"
         state.residency.years_in_exempt_status = 2
         state.income.eci_taxable_total = 30000.0
+        state.teaching = TeachingState(
+            start_date="2024-09-01", end_date="2026-08-31", qualifies=True, used_treaty_before=False
+        )
         for key, value in overrides.items():
             setattr(state.residency, key, value)
         return state

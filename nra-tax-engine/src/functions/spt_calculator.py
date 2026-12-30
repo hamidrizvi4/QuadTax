@@ -125,11 +125,17 @@ class SubstantialPresenceCalculator:
                 "years_in_exempt_status": calendar_years_present,
             }
 
-        # Step 2 & 3: SPT formula (only reached for non-exempt individuals)
+        # Step 2 & 3: SPT formula (only reached for non-exempt individuals).
+        # Days of an earlier year in which the filer was exempt do not count (§7701(b)(3)(D)).
+        def counted(days: int, years_ago: int) -> int:
+            year = calendar_years_present - years_ago
+            exempt_then = year >= 1 and self._is_exempt_individual(visa_type, year, visa_subtype)
+            return 0 if exempt_then else days
+
         total_spt_days = self._compute_spt_days(
             days_present_current_year,
-            days_present_minus_1,
-            days_present_minus_2,
+            counted(days_present_minus_1, 1),
+            counted(days_present_minus_2, 2),
         )
 
         status = self._determine_status(

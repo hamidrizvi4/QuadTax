@@ -925,6 +925,7 @@ export interface components {
             income: components["schemas"]["IntakeIncome"];
             /** @description Set to a populated object when the filer has any NY footprint. */
             ny?: components["schemas"]["IntakeNYContext"] | null;
+            teaching?: components["schemas"]["IntakeTeaching"];
             fica?: components["schemas"]["IntakeFICA"];
             banking?: components["schemas"]["IntakeBanking"];
             elections?: components["schemas"]["IntakeElections"];
@@ -1055,6 +1056,32 @@ export interface components {
              * @description ISO date the filer left; null while still in the US.
              */
             exit_date?: string | null;
+        };
+        /**
+         * IntakeTeaching
+         * @description This US stay of a professor or researcher. Their treaty article depends on it.
+         */
+        IntakeTeaching: {
+            /**
+             * Start Date
+             * @description First day of this US stay.
+             */
+            start_date?: string | null;
+            /**
+             * End Date
+             * @description Planned last day of this US stay.
+             */
+            end_date?: string | null;
+            /**
+             * Qualifies
+             * @description Works at a university, school or research institute, and lived in the treaty country right before the stay.
+             */
+            qualifies?: boolean | null;
+            /**
+             * Used Treaty Before
+             * @description Used a US tax treaty on an earlier stay.
+             */
+            used_treaty_before?: boolean | null;
         };
         /** OcrResult */
         OcrResult: {

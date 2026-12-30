@@ -60,18 +60,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from src.assembly.forms._common import money as _fmt_money
+
 if TYPE_CHECKING:
     from src.orchestrator.state import ReturnStateObject
-
-
-def _fmt_money(value) -> str:
-    if value in (None, ""):
-        return ""
-    try:
-        rounded = round(float(value))
-    except (TypeError, ValueError):
-        return ""
-    return "" if rounded == 0 else str(rounded)
 
 
 def compute_field_map(state: "ReturnStateObject") -> dict:

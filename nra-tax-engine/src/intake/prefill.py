@@ -11,15 +11,16 @@ No LLM is used: every value is a direct copy or a deterministic conversion.
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Literal, Optional, Tuple, Type, TypeVar
+from datetime import date
+from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, Type, TypeVar
 
 from pydantic import BaseModel, Field, ValidationError
 
-from src.functions.code_mapper import FJMQ_VISAS
+from src.functions.code_mapper import FJMQ_VISAS, IncomeCodeMapper
 from src.functions.letters import lost_letters
 from src.functions.travel_days import gaps, parse_date, stays_from_events
-from src.functions.treaty_evaluator import has_treaty
-from src.intake.document_extractor import OcrResult
+from src.functions.treaty_evaluator import has_treaty, teacher_countries
+from src.intake.document_extractor import I94Extracted, OcrResult
 from src.intake.intake_schema import (
     IntakeIdentity,
     IntakeIncome,
@@ -27,6 +28,7 @@ from src.intake.intake_schema import (
     IntakePayload,
     IntakeResidency,
     IntakeSchool,
+    IntakeTeaching,
 )
 
 M = TypeVar("M", bound=BaseModel)
@@ -192,6 +194,9 @@ def _read_documents(docs: OcrResult, tax_year: int) -> _Values:
         start, end = parse_date(school.program_start_date), parse_date(school.program_end_date)
         if start and end and end > start:
             v.offer("school.length_of_stay", f"{round((end - start).days / 30.4)} months", src)
+            if subtype == "teacher_researcher":
+                v.offer("teaching.start_date", _arrival_for(start, i94), "I-94")
+                v.offer("teaching.end_date", end.isoformat(), src)
     if w2:
         src = "W-2"
         first, last = _split_name(w2.employee_name)
@@ -250,6 +255,17 @@ def _read_documents(docs: OcrResult, tax_year: int) -> _Values:
     return v
 
 
+def _arrival_for(program_start: date, i94: Optional[I94Extracted]) -> str:
+    """The day this program's holder came to the US, or "" when the I-94 leaves a doubt.
+
+    A renewed DS-2019 starts in the middle of a stay, and the treaty years count from the
+    arrival: so only a first arrival close to the start of the program settles it.
+    """
+    arrivals = [parse_date(e.date) for e in i94.travel_events if e.kind == "arrival"] if i94 else []
+    first = min((d for d in arrivals if d), default=None)
+    return first.isoformat() if first and abs((first - program_start).days) <= 60 else ""
+
+
 def _in_new_york(docs: OcrResult, us_state: str) -> bool:
     return (
         us_state == "NY"
@@ -283,6 +299,7 @@ def build_draft(documents: OcrResult, tax_year: int = 2025) -> Draft:
         income=IntakeIncome(),
         ny=_new_york(documents, identity),
         school=values.fill(IntakeSchool, "school"),
+        teaching=values.fill(IntakeTeaching, "teaching"),
     )
     if values.source("residency.first_us_arrival_year") == "":
         intake.residency.first_us_arrival_year = tax_year
@@ -452,6 +469,11 @@ def build_fields(
                 Choice(label="Pay for teaching or research", hint="Taxed as wages.",
                        sets={grant: False, work: True}),
             ])
+    codes = {f.income_code for f in documents.form_1042s}
+    if documents.w2s or codes & IncomeCodeMapper.ECI_CODES:
+        _ask_teachers(add, intake.residency.tax_year)
+    elif 16 in codes:  # a grant is pay only if it was for work
+        _ask_teachers(add, intake.residency.tax_year, {"income.requires_services": [True]})
     if _fica_was_withheld(documents, intake):
         add("fica.employer_attempted_refund",
             "Did you ask your employer to refund Social Security and Medicare tax?",
@@ -506,6 +528,38 @@ def build_fields(
         Choice(label="Savings", sets={"banking.account_type": "savings"}),
     ])
     return out
+
+
+def _ask_teachers(
+    add: Callable[..., None], tax_year: int, only_if: Optional[Dict[str, List[Any]]] = None
+) -> None:
+    """What a treaty's article for professors and researchers depends on."""
+    articles = teacher_countries(tax_year)
+
+    def who(countries: List[str]) -> Dict[str, List[Any]]:
+        return {
+            "residency.visa_subtype": ["teacher_researcher"],
+            "identity.country_of_tax_residence": sorted(countries),
+            **(only_if or {}),
+        }
+
+    everyone = who(list(articles))
+    add("teaching.start_date", "First day of this US stay", _MONEY, "date", required=True,
+        show_if=everyone, help="Your treaty makes your pay tax-free for 2 or 3 years from this day.")
+    add("teaching.end_date", "Last day you plan to stay", _MONEY, "date", required=True,
+        show_if=everyone, help="Some treaties take the benefit back if you stay longer.")
+    for only_teaching, work in ((False, "teach or do research"), (True, "teach")):
+        add("teaching.qualifies",
+            f"Do you {work} at a university, school or research institute, and did you live in "
+            "your home country right before this stay?",
+            _MONEY, "yesno", required=True,
+            show_if=who([c for c, a in articles.items() if a.teaching_only is only_teaching]),
+            help="Your treaty covers teaching, not research." if only_teaching
+            else "Answer no if the research is mainly for a private company.")
+    add("teaching.used_treaty_before",
+        "On an earlier US stay, did you use a tax treaty as a student, teacher or researcher?",
+        _MONEY, "yesno", required=True, show_if=everyone,
+        help="Not this stay. If you were never here before, the answer is no.")
 
 
 def _fica_was_withheld(documents: OcrResult, intake: IntakePayload) -> bool:

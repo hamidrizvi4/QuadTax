@@ -47,6 +47,10 @@ if TYPE_CHECKING:
 _extraction_cache = LLMExtractionCache()
 
 
+# Form 1042-S box 3a: 02 exempt under the Code, 03 not from US sources, 05 portfolio interest.
+_EXEMPT_BY_LAW = frozenset({"2", "3", "5"})
+
+
 class W2Data(BaseModel):
     """W-2 box values used by the engine."""
 
@@ -258,7 +262,7 @@ class IncomeAgent:
         routed_fdap = 0.0
         routed_excluded = 0.0
         scholarship_eci = ny_scholarship = 0.0
-        pay_1042s = ny_pay_1042s = school_treaty_exempt = 0.0
+        pay_1042s = ny_pay_1042s = school_treaty_exempt = school_treaty_exempt_pay = 0.0
         exempt_interest = 0.0
         fdap_by_type = {"dividends": 0.0, "interest": 0.0, "royalties": 0.0, "other": 0.0}
 
@@ -272,8 +276,16 @@ class IncomeAgent:
                 visa_type=current_state.residency.visa_type or "F-1",
             )
             amount = result["taxable_amount"]
-            if entry.box_3a_exemption_code.lstrip("0") == "4":
+            exemption = entry.box_3a_exemption_code.lstrip("0")
+            if exemption == "4":
                 school_treaty_exempt += amount
+                if result["bucket"] == "compensation":
+                    school_treaty_exempt_pay += amount
+            if result["category"] == "FDAP" and exemption in _EXEMPT_BY_LAW:
+                # The payer reports it, but the law itself makes it tax-free for nonresidents.
+                if result["bucket"] == "interest":
+                    exempt_interest += amount
+                continue
             if result["category"] == "ECI":
                 routed_eci += amount
                 ny_amount = amount if _in_new_york(entry.payer_state) else 0.0
@@ -300,11 +312,6 @@ class IncomeAgent:
             elif kind == "DIV":
                 routed_fdap += amount
                 fdap_by_type["dividends"] += amount
-                current_state.notices.append(
-                    f"Dividends of ${amount:,.2f} are taxed at the full 30% on Schedule NEC. "
-                    "Many tax treaties lower this to 10-25%; QuadTax does not apply treaty "
-                    "dividend rates yet, so check IRS Publication 901, Table 1."
-                )
             elif amount > 0:
                 current_state.requires_human_review.append(
                     f"Form 1099-{kind or '?'} income of ${amount:,.2f} (stock sales, freelance "
@@ -367,6 +374,7 @@ class IncomeAgent:
         current_state.income.exempt_scholarship_total = routed_excluded
         current_state.income.scholarship_eci_total = scholarship_eci
         current_state.income.school_treaty_exempt = school_treaty_exempt
+        current_state.income.school_treaty_exempt_pay = school_treaty_exempt_pay
         current_state.income.pay_1042s_total = pay_1042s
         current_state.income.ny_pay_1042s = ny_pay_1042s
         current_state.income.ny_scholarship = ny_scholarship

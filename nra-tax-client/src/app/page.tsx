@@ -87,7 +87,7 @@ const NOT_YET = [
   'Filing online. You print and mail, as the packet explains',
   'Tax returns for states other than New York',
   'The year you change from nonresident to resident',
-  'Treaty benefits for teachers and researchers from countries other than China',
+  'Lower treaty rates on interest and royalties. Dividends are covered',
   'New York forms IT-2 and IT-201. We tell you when you need one',
 ];
 
@@ -106,7 +106,7 @@ const QUESTIONS = [
   ],
   [
     'Is my treaty included?',
-    'We have the student and scholarship rules for 66 countries. If yours applies, we use it and name the article. If we are not sure, we stop instead of guessing.',
+    'We have the rules for all 65 countries with a tax treaty: student pay, scholarships, the pay of professors and researchers, and dividends. If one applies, we use it and name the article. If we are not sure, we stop instead of guessing.',
   ],
   [
     'What happens to my documents?',

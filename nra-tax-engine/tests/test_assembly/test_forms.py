@@ -1176,3 +1176,14 @@ class TestFormIT203D:
         )
         assert m["line_10"] == "1650"
         assert m["line_15_ny_itemized"] == "1650"
+
+
+def test_fifty_cents_round_up_on_every_form():
+    """The IRS drops amounts under 50 cents and raises 50-99 cents; Python rounds 382.5 to 382."""
+    from src.assembly.forms import form_2210, form_6251, form_843, it_203
+
+    for form in (form_2210, form_6251, form_843, it_203):
+        assert form._fmt_money(382.50) == "383"
+        assert form._fmt_money(383.49) == "383"
+    assert it_203._fmt_money_always(0) == "0"
+    assert it_203._fmt_money_always(2.5) == "3"

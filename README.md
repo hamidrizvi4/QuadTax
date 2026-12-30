@@ -52,8 +52,8 @@ in the client.
 - File online. The packets are printed and mailed.
 - Schedule 1 (Form 1040), New York IT-2 and IT-201: the blank 2025 PDFs are missing from
   `nra-tax-engine/assets/templates/2025/`. The app says when one is needed.
-- Teacher and researcher treaty articles for countries other than China, and reduced
-  treaty rates on dividends.
+- Reduced treaty rates on interest and royalties. Dividends, and the pay of teachers and
+  researchers, follow the treaty of each country.
 - Dual-status years, tax residents, and states other than New York.
 
 Design, security and capacity: [system design review](nra-tax-engine/docs/system-design-review.md).

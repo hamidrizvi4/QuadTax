@@ -17,6 +17,7 @@ from src.agents.l1_residency import I94DayCountParams
 from src.agents.l3_income import Form1042SData, W2Data
 from src.agents.l4_treaty import TreatyCategoryMapping
 from src.orchestrator.engine import TaxEngine
+from src.orchestrator.state import ReturnStateObject
 
 from tests.test_scenarios._scenarios import SCENARIOS, SCENARIOS_BY_NAME
 
@@ -84,6 +85,7 @@ def test_scenario(scenario):
             w2_ocr_texts=scenario["ocr"]["w2s"],
             form_1042s_ocr_texts=scenario["ocr"]["f1042s"],
             mcq_answers=scenario["mcq"],
+            initial_state=ReturnStateObject(teaching=scenario.get("teaching", {})),
         )
 
     # Numeric / string assertions in ``expected``.

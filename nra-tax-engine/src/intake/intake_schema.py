@@ -335,6 +335,27 @@ class IntakeDeclarations(_Answers):
     )
 
 
+class IntakeTeaching(_Answers):
+    """This US stay of a professor or researcher. Their treaty article depends on it."""
+
+    start_date: Optional[IsoDate] = Field(default=None, description="First day of this US stay.")
+    end_date: Optional[IsoDate] = Field(default=None, description="Planned last day of this US stay.")
+    qualifies: Optional[bool] = Field(
+        default=None,
+        description="Works at a university, school or research institute, and lived in the "
+        "treaty country right before the stay.",
+    )
+    used_treaty_before: Optional[bool] = Field(
+        default=None, description="Used a US tax treaty on an earlier stay.",
+    )
+
+    @model_validator(mode="after")
+    def _in_order(self) -> "IntakeTeaching":
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValueError("The last day of your stay is before the first day. Check both dates.")
+        return self
+
+
 class IntakePayload(_Answers):
     """Top-level intake payload — POSTed to /api/v1/submit."""
 
@@ -345,6 +366,7 @@ class IntakePayload(_Answers):
         default=None,
         description="Set to a populated object when the filer has any NY footprint.",
     )
+    teaching: IntakeTeaching = Field(default_factory=IntakeTeaching)
     fica: IntakeFICA = Field(default_factory=IntakeFICA)
     banking: IntakeBanking = Field(default_factory=IntakeBanking)
     elections: IntakeElections = Field(default_factory=IntakeElections)

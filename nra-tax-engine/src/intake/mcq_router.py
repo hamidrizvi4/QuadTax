@@ -45,6 +45,7 @@ class MCQRouter:
             state.identity.filing_status = "mfs"
         _copy(payload.school, state.school)
         _copy(payload.declarations, state.declarations)
+        _copy(payload.teaching, state.teaching)
 
         # Residency seed — the L1 agent will overwrite status / day counts
         # but the visa_type, subtype, and arrival year come from intake.

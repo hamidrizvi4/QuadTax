@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock
 
 from src.agents.l4_treaty import TreatyAgent, TreatyCategoryMapping
-from src.orchestrator.state import ReturnStateObject
+from src.orchestrator.state import ReturnStateObject, TeachingState
 
 
 def _mock_classifier(category: str) -> MagicMock:
@@ -29,6 +29,9 @@ class TestL4TreatyAgent:
         state.residency.exempt_visa_type = "J-1"
         state.residency.years_in_exempt_status = 2
         state.income.eci_taxable_total = 30000.0
+        state.teaching = TeachingState(
+            start_date="2024-09-01", end_date="2026-08-31", qualifies=True, used_treaty_before=False
+        )
 
         updated = agent.process_treaties(
             tax_residence_country="China",
@@ -130,3 +133,67 @@ class TestL4TreatyAgent:
         assert any(
             b.get("applies_after_saving_clause") for b in updated.treaty.applied_benefits
         )
+
+
+class TestProfessorsAndResearchers:
+    """No model is involved: the visa and four answers decide."""
+
+    @staticmethod
+    def _run(country, exempt_1042s=0.0, pay=40000.0, **facts):
+        state = ReturnStateObject(tax_year=2025)
+        state.residency.status = "nonresident_alien"
+        state.residency.visa_type = "J-1"
+        state.residency.visa_subtype = "teacher_researcher"
+        state.income.eci_taxable_total = pay
+        state.income.school_treaty_exempt_pay = exempt_1042s
+        state.teaching = TeachingState(**{
+            "start_date": "2025-01-10", "end_date": "2026-06-30", "qualifies": True,
+            "used_treaty_before": False, **facts,
+        })
+        return TreatyAgent().process_treaties(
+            tax_residence_country=country, income_description="", current_state=state
+        )
+
+    def test_pay_is_tax_free_inside_the_period(self):
+        done = self._run("NL")
+        assert done.treaty.exempt_amount_applied == 40000
+        assert done.treaty.article_number == "21(1)"
+        assert done.notices == [] and done.requires_human_review == []
+
+    def test_a_long_stay_loses_it_only_where_the_treaty_says_so(self):
+        lost = self._run("NL", end_date="2027-01-10")
+        assert lost.treaty.exempt_amount_applied == 0
+        assert "from the first day" in lost.notices[0] and "1040-X" in lost.notices[0]
+        assert self._run("DE", end_date="2027-01-10").treaty.exempt_amount_applied == 40000
+
+    def test_the_employers_split_beats_counting_days(self):
+        facts = {"start_date": "2023-07-01", "end_date": "2025-12-31"}
+        by_days = self._run("PL", **facts)  # 181 of 365 days
+        assert round(by_days.treaty.exempt_amount_applied) == 19836
+        by_employer = self._run("PL", exempt_1042s=18000.0, **facts)
+        assert by_employer.treaty.exempt_amount_applied == 18000
+        assert "June 30, 2025" in by_employer.notices[0] and "1042-S" in by_employer.notices[0]
+
+    def test_a_treaty_without_the_article(self):
+        for country in ("JP", "TR", "CA"):
+            done = self._run(country)
+            assert done.treaty.exempt_amount_applied == 0
+            assert "has no tax-free rule" in done.notices[0]
+        assert self._run("BR").notices == []  # no treaty at all
+
+    def test_who_does_not_qualify_is_told_why(self):
+        done = self._run("PK", qualifies=False)
+        assert done.treaty.exempt_amount_applied == 0
+        assert "only for teaching at a university" in done.notices[0]
+
+    def test_an_earlier_claim_needs_a_person(self):
+        done = self._run("CZ", used_treaty_before=True)
+        assert done.treaty.exempt_amount_applied == 0
+        assert "earlier US stay" in done.requires_human_review[0]
+
+    def test_an_h1b_professor_is_pointed_to_the_rule(self):
+        state = ReturnStateObject(tax_year=2025)
+        state.residency.status, state.residency.visa_type = "nonresident_alien", "H-1B"
+        state.income.eci_taxable_total = 40000.0
+        done = TreatyAgent().process_treaties("FR", "", state)
+        assert "only on a J-1 visa" in done.notices[0]

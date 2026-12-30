@@ -33,15 +33,16 @@ class IncomeCodeMapper:
     ECI_CODES = frozenset({17, 18, 19, 20, 42, 43})
 
     INTEREST_CODES = frozenset({1, 2, 3, 4, 5, 30, 31, 33, 51, 54})
-    DIVIDEND_CODES = frozenset({6, 7, 8, 34, 36, 40, 52, 53, 56})
+    DIVIDEND_CODES = frozenset({6, 7, 8, 34, 40, 52, 53, 56})
     ROYALTY_CODES = frozenset({10, 11, 12, 13})
     # 9 capital gains; 14 real property; 15 pensions; 23 other income; 24 QIE
     # distributions; 25 trust distributions; 26 growing crops/timber; 27 PTP;
     # 28 gambling; 32 notional principal; 35 other substitute payments;
+    # 36 capital gain distributions (treaty dividend rates do not cover them);
     # 38/39 §877A items; 41 guarantee of indebtedness; 44 federal procurement;
     # 50 income previously reported under escrow; 55 life-insurance benefits.
     OTHER_FDAP_CODES = frozenset(
-        {9, 14, 15, 23, 24, 25, 26, 27, 28, 32, 35, 38, 39, 41, 44, 50, 55}
+        {9, 14, 15, 23, 24, 25, 26, 27, 28, 32, 35, 36, 38, 39, 41, 44, 50, 55}
     )
     FDAP_CODES = INTEREST_CODES | DIVIDEND_CODES | ROYALTY_CODES | OTHER_FDAP_CODES
 
