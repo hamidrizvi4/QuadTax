@@ -149,6 +149,28 @@ export default function Home() {
           ))}
         </div>
 
+        <section id="film" className="mx-auto max-w-6xl scroll-mt-28 px-5 pt-24 sm:px-8 sm:pt-36">
+          <h2 className="display text-4xl sm:text-6xl">See it in 41 seconds.</h2>
+          {/* Nothing but the still is loaded until someone presses play. The film has no sound. */}
+          <video
+            controls
+            playsInline
+            preload="none"
+            poster="/film/poster.webp"
+            width={1920}
+            height={1080}
+            aria-describedby="film-text"
+            className="mt-10 aspect-video h-auto w-full rounded-[20px] bg-wash shadow-[0_0_0_1px_var(--color-line)] sm:rounded-[36px]"
+          >
+            <source src="/film/quadtax.mp4" type="video/mp4" />
+            <a href="/film/quadtax.mp4">Watch the film</a>
+          </video>
+          <p id="film-text" className="mt-4 text-muted">
+            No sound. A made-up student adds five papers, answers a few questions and gets eight filled
+            forms and $2,742.50 back.
+          </p>
+        </section>
+
         <section className="mx-auto max-w-6xl px-5 py-24 sm:px-8 sm:py-36">
           <h2 className="display max-w-3xl text-4xl sm:text-6xl">You answer a handful of questions. Your papers answer the rest.</h2>
           <div className="mt-12 grid gap-6 lg:grid-cols-[1.7fr_1fr]">

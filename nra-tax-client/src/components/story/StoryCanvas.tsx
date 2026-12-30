@@ -55,20 +55,23 @@ export function StoryCanvas({ chapters }: { chapters: number }) {
   }, [chapters]);
 
   return (
-    <div aria-hidden className="sticky top-0 -mb-[100svh] h-svh overflow-hidden">
-      {state === 'failed' ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src="/story/it203.webp"
-          alt=""
-          className="absolute right-[8%] top-[16%] w-[34%] rotate-3 rounded shadow-2xl max-lg:hidden"
-        />
-      ) : (
-        <canvas
-          ref={canvas}
-          className={`block size-full transition-opacity duration-700 ease-out ${state === 'ready' ? 'opacity-100' : 'opacity-0'}`}
-        />
-      )}
+    // The outer box ends with the story, so the scene cannot stay on top of what follows.
+    <div aria-hidden className="absolute inset-0">
+      <div className="sticky top-0 h-svh overflow-hidden">
+        {state === 'failed' ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src="/story/it203.webp"
+            alt=""
+            className="absolute right-[8%] top-[16%] w-[34%] rotate-3 rounded shadow-2xl max-lg:hidden"
+          />
+        ) : (
+          <canvas
+            ref={canvas}
+            className={`block size-full transition-opacity duration-700 ease-out ${state === 'ready' ? 'opacity-100' : 'opacity-0'}`}
+          />
+        )}
+      </div>
     </div>
   );
 }

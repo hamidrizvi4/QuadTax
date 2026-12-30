@@ -5,6 +5,10 @@ your papers, answer a handful of questions, and get filled PDF packets to sign a
 mail: Form 1040-NR and its schedules, Form 8843, the Social Security refund claim
 (Forms 843 and 8316), Form W-7 and New York Form IT-203.
 
+[![Watch the 41-second film](nra-tax-client/public/film/poster.webp)](nra-tax-client/public/film/quadtax.mp4)
+
+**[Watch the 41-second film](nra-tax-client/public/film/quadtax.mp4)** (no sound)
+
 ![Marketing page](docs/screenshots/landing.png)
 
 ## The three screens
