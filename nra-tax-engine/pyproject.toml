@@ -13,9 +13,12 @@ dependencies = [
     "fastapi>=0.100,<1.0",
     "uvicorn>=0.23,<1.0",
     "python-multipart>=0.0.9",
-    "pypdfium2>=4.30",
+    "pypdfium2>=5.0",
     "pillow>=10.0",
     "slowapi>=0.1.9,<1.0",
+    "rapidocr>=3.10,<4.0",
+    "onnxruntime>=1.20",
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]

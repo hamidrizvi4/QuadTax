@@ -170,8 +170,8 @@ export function UploadStep({
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
         <p className="max-w-md text-sm text-muted">
-          An AI model reads your files in memory. We do not save them. Finished forms are deleted
-          after 24 hours.
+          We read your files on our server and do not save them. Only their text goes to an AI
+          provider that must not store it. Finished forms are deleted after 24 hours.
         </p>
         <button
           type="button"

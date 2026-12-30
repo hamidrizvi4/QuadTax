@@ -566,7 +566,7 @@
           "withholding_agent_state": {
             "type": "string",
             "title": "Withholding Agent State",
-            "description": "State in the agent's address",
+            "description": "Two-letter state code in the agent's address",
             "default": ""
           },
           "recipient_name": {
@@ -2071,7 +2071,7 @@
           "employee_address": {
             "type": "string",
             "title": "Employee Address",
-            "description": "Street address from box f",
+            "description": "Street and number only from box f: no unit, city or ZIP",
             "default": ""
           },
           "employee_apt": {

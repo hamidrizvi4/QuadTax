@@ -27,15 +27,31 @@ def get_openai_client() -> Any:
     return OpenAI(base_url=base_url, **options) if base_url else OpenAI(**options)
 
 
-def privacy_options() -> Dict[str, Any]:
-    """Request fields that keep tax documents out of provider logs and training.
+def send_images() -> bool:
+    """Whether page images go to a vision model instead of locally read text."""
+    return os.getenv("QUADTAX_SEND_IMAGES", "false").lower() == "true"
+
+
+def provider_options() -> Dict[str, Any]:
+    """Extra request fields for OpenRouter; none for other providers.
+
+    They keep tax documents out of provider logs and training.
 
     OpenRouter forwards a request to one of several hosts. ``zdr`` limits it to
     hosts that retain nothing; the request fails rather than fall back to others.
     With OpenAI directly, zero retention is a setting of the account.
     """
     if "openrouter.ai" in os.getenv("OPENAI_BASE_URL", ""):
-        return {"extra_body": {"provider": {"zdr": True, "data_collection": "deny"}}}
+        body: Dict[str, Any] = {
+            "provider": {"zdr": True, "data_collection": "deny"},
+            # Copying needs little thought, and some models cannot switch it off.
+            "reasoning": {"effort": "low"},
+        }
+        fallbacks = os.getenv("OPENAI_FALLBACK_MODELS", "")
+        if fallbacks:
+            # Tried in order when the first model is busy or down.
+            body["models"] = [m.strip() for m in fallbacks.split(",") if m.strip()]
+        return {"extra_body": body}
     return {}
 
 

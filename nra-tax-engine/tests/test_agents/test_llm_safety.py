@@ -143,11 +143,28 @@ class TestSafeParse:
 
 def test_openrouter_requests_demand_zero_data_retention(monkeypatch):
     """Tax documents may only go to hosts that keep nothing."""
-    from src.llm_config import privacy_options
+    from src.llm_config import provider_options
 
     monkeypatch.setenv("OPENAI_BASE_URL", "https://openrouter.ai/api/v1")
-    provider = privacy_options()["extra_body"]["provider"]
+    provider = provider_options()["extra_body"]["provider"]
     assert provider == {"zdr": True, "data_collection": "deny"}
 
+    monkeypatch.setenv("OPENAI_FALLBACK_MODELS", "a/one, b/two")
+    assert provider_options()["extra_body"]["models"] == ["a/one", "b/two"]
+    assert provider_options()["extra_body"]["provider"] == provider
+
     monkeypatch.delenv("OPENAI_BASE_URL")
-    assert privacy_options() == {}
+    assert provider_options() == {}
+
+
+def test_an_answer_that_was_cut_off_is_asked_for_once_more():
+    from openai import LengthFinishReasonError
+
+    client, cut_off = MagicMock(), LengthFinishReasonError(completion=MagicMock(usage=None))
+    client.beta.chat.completions.parse.side_effect = [cut_off, _completion(FakeBoxes(box_1_wages=1.0))]
+    ask = dict(primary_client=client, primary_model="m", messages=[], response_format=FakeBoxes)
+    assert safe_parse(**ask).box_1_wages == 1.0
+
+    client.beta.chat.completions.parse.side_effect = [cut_off, cut_off]
+    with pytest.raises(LengthFinishReasonError):
+        safe_parse(**ask)

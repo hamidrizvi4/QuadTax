@@ -8,7 +8,7 @@ handles tax data, and what is still open. Reviewed for tax year 2025.
 ```
 browser ──> Next.js server ──> engine (FastAPI)
               holds API key       │
-                                  ├─ POST /ocr      one file  → structured data   (LLM reads)
+                                  ├─ POST /ocr      one file  → structured data   (OCR here, LLM sorts the text)
                                   ├─ POST /draft    all files → prefilled answers  (no LLM)
                                   ├─ POST /submit   answers   → tax + PDFs         (no LLM)
                                   ├─ GET  /filings/{id}/packets/{packet}
@@ -31,7 +31,7 @@ recomputed by hand. `/submit` cannot call a model at all.
 | Data minimisation | Keep personal data as short as possible | Uploads are never written to disk; results are erased after 24 hours or on request | Meets |
 | Encryption in transit | TLS everywhere | Left to the hosting platform | Check at deploy |
 | Encryption at rest | Encrypted disks or files | Files are private to the process user, not encrypted by the engine | **Open**: use an encrypted volume |
-| Third parties | Only what is needed, no retention | Documents go to a model provider. Requests now demand zero retention on OpenRouter | Needs a contract and a privacy notice |
+| Third parties | Only what is needed, no retention | Pages are read on our server; only their text goes to a model provider, with zero retention demanded on OpenRouter | Needs a contract and a privacy notice |
 | Overload | Bounded work, back-pressure | Uploads capped at 15 MB; rate limits per visitor; one PDF render at a time per process | Meets |
 | Resilience | Timeouts and retries on every remote call | 60 s timeout, 3 retries with back-off, output capped | Meets |
 | API contract | Generated types, checked in CI | `openapi.json` and TypeScript types are generated; CI fails on drift | Meets |
@@ -74,7 +74,7 @@ not by the PDFs. Run one worker per core.
 
 ## Known limits of the tax rules
 
-- Schedule 1 (Form 1040), NY IT-2 and NY IT-201 are missing from
+- The 2025 versions of Schedule 1 (Form 1040), NY IT-2 and NY IT-201 are missing from
   `assets/templates/2025/`. A notice tells the filer when one is needed.
 - Teacher and researcher treaty articles exist only for China; others stop for review.
 - Reduced treaty rates on dividends are not applied; the engine uses 30%.

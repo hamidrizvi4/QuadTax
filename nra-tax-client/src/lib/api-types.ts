@@ -332,7 +332,7 @@ export interface components {
             withholding_agent_name: string;
             /**
              * Withholding Agent State
-             * @description State in the agent's address
+             * @description Two-letter state code in the agent's address
              * @default
              */
             withholding_agent_state: string;
@@ -1468,7 +1468,7 @@ export interface components {
             employee_ssn_or_itin: string;
             /**
              * Employee Address
-             * @description Street address from box f
+             * @description Street and number only from box f: no unit, city or ZIP
              * @default
              */
             employee_address: string;

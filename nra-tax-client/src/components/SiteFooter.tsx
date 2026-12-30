@@ -1,5 +1,7 @@
 import Link from 'next/link';
 
+import { CONTACT_EMAIL } from '@/lib/site';
+
 import { Logo } from './Logo';
 
 export function SiteFooter() {
@@ -11,6 +13,11 @@ export function SiteFooter() {
           <p className="mt-4 max-w-md">
             QuadTax prepares forms from what you give it. It is not a law or accounting firm and is
             not part of the IRS. You check, sign and mail your return.
+          </p>
+          <p className="mt-4">
+            <a href={`mailto:${CONTACT_EMAIL}`} className="underline underline-offset-4 hover:text-ink">
+              {CONTACT_EMAIL}
+            </a>
           </p>
         </div>
         <nav className="flex gap-6 sm:flex-col sm:gap-3" aria-label="Footer">

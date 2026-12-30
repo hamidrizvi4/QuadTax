@@ -110,7 +110,7 @@ const QUESTIONS = [
   ],
   [
     'What happens to my documents?',
-    'They are read in memory by an AI provider and not saved by us. Your finished forms are deleted after 24 hours, or right away if you press delete.',
+    'We read them on our server and do not save them. Only the text goes to an AI provider, which must not store it. Your finished forms are deleted after 24 hours, or right away if you press delete.',
   ],
   [
     'Can I use this if I am a resident for tax purposes?',

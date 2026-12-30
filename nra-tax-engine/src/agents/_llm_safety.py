@@ -26,14 +26,14 @@ from typing import Any, Iterable, Optional, Type, TypeVar
 
 from pydantic import BaseModel
 
-from src.llm_config import SECONDARY_MODEL, privacy_options
+from src.llm_config import SECONDARY_MODEL, provider_options
 
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 
 _DUAL_EXTRACT_ENV = "QUADTAX_DUAL_EXTRACT"
-MAX_OUTPUT_TOKENS = 2500
+MAX_OUTPUT_TOKENS = 4000
 
 
 class ExtractionConfidenceError(RuntimeError):
@@ -98,15 +98,26 @@ def _invoke(
     response_format: Type[T],
 ) -> T:
     """One LLM call. Always ``temperature=0.0``."""
+    from openai import LengthFinishReasonError
+
+    try:
+        return _parse_once(client, model=model, messages=messages, response_format=response_format)
+    except LengthFinishReasonError:
+        # The model rambled until it was cut off. This is rare and not repeatable.
+        logger.warning("%s exceeded the output limit; asking once more", model)
+        return _parse_once(client, model=model, messages=messages, response_format=response_format)
+
+
+def _parse_once(client: Any, *, model: str, messages: list[dict], response_format: Type[T]) -> T:
     completion = client.beta.chat.completions.parse(
         model=model,
         messages=messages,
         response_format=response_format,
         temperature=0.0,
-        # Our schemas need a few hundred tokens. Without a cap, providers reserve
+        # Our schemas need a few hundred tokens, plus some for reasoning models. Without a cap, providers reserve
         # the model's maximum for every parallel request and run out of budget.
         max_tokens=MAX_OUTPUT_TOKENS,
-        **privacy_options(),
+        **provider_options(),
     )
     return completion.choices[0].message.parsed
 

@@ -2,10 +2,16 @@
 
 The filer drops files in without sorting them. For each one we:
 
-    1. read the text layer and render the pages (:mod:`ocr_parser`);
-    2. decide what the document is — by its printed title when there is a text
-       layer, otherwise with one small vision call;
-    3. ask the model to *transcribe* that document's fields into a strict schema.
+    1. take the text out of the PDF (:mod:`ocr_parser`), or read scans and photos on
+       this machine (:mod:`local_ocr`);
+    2. decide what the document is by its printed title, or with one small model
+       call when there is none;
+    3. ask the model to *transcribe* that document's fields into a strict schema;
+    4. check that every amount it returns is printed on the page, and that it left
+       no printed amount out.
+
+Only text goes to the model. With ``QUADTAX_SEND_IMAGES=true`` the page images are
+sent to a vision model instead, and steps 1 and 4 are skipped.
 
 The model never calculates. Day counts, check digits, country-code conversion
 and W-2 arithmetic checks are plain Python, run on the transcription.
@@ -23,9 +29,10 @@ from pydantic import BaseModel, Field
 from src.agents._llm_safety import safe_parse
 from src.database.countries import from_irs_code, to_iso2
 from src.functions.travel_days import days_in_year, stays_from_events
+from src.intake import local_ocr
 from src.intake.mrz import parse_mrz
 from src.intake.ocr_parser import DocumentParser, ParsedDocument, UnreadableDocumentError
-from src.llm_config import PRIMARY_MODEL, get_openai_client
+from src.llm_config import PRIMARY_MODEL, get_openai_client, send_images
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +77,9 @@ class W2Extracted(BaseModel):
     employer_state: str = Field(default="", description="State code in the employer's address")
     employee_name: str = Field(default="", description="Employee first+last from box e")
     employee_ssn_or_itin: str = Field(default="", description="SSN/ITIN from box a")
-    employee_address: str = Field(default="", description="Street address from box f")
+    employee_address: str = Field(
+        default="", description="Street and number only from box f: no unit, city or ZIP"
+    )
     employee_apt: str = Field(default="", description="Apartment/unit from box f")
     employee_city: str = ""
     employee_state: str = ""
@@ -90,7 +99,9 @@ class Form1042SExtracted(BaseModel):
     total_withholding_credit: float = Field(default=0.0, description="Box 10")
     state_tax_withheld: float = Field(default=0.0, description="Box 17a")
     withholding_agent_name: str = Field(default="", description="Box 12d")
-    withholding_agent_state: str = Field(default="", description="State in the agent's address")
+    withholding_agent_state: str = Field(
+        default="", description="Two-letter state code in the agent's address"
+    )
     recipient_name: str = Field(default="", description="Box 13a")
     recipient_country_code: str = Field(
         default="", description="Box 13b, the two-letter code exactly as printed"
@@ -246,6 +257,9 @@ _KEYWORDS: Sequence[Tuple[DocType, str]] = (
     ("passport", r"\bP[<A-Z][A-Z]{3}[A-Z<]{10,}"),
 )
 
+# Forms whose printed amounts are compared with the model's answer, both ways.
+_AMOUNT_FORMS = ("w2", "1042s")
+
 _RESULT_FIELD = {
     "w2": "w2s", "1042s": "form_1042s", "1099": "form_1099s",
 }
@@ -264,6 +278,57 @@ def nine_digits(value: str) -> str:
 
 def _iso_country(value: str) -> str:
     return to_iso2(value) or (value or "").strip()
+
+
+def _state_code(value: str) -> str:
+    """"NY" from "NY" or "NEW YORK NY 10003"."""
+    codes = re.findall(r"\b([A-Z]{2})\b", (value or "").upper())
+    return codes[-1] if codes else ""
+
+
+_UNIT = re.compile(r"[\s,]+((?:apt|apartment|unit|ste|suite|rm|room|#)\b\.?\s*[\w-]*|#\s*[\w-]+)$", re.I)
+
+
+def split_unit(address: str, apt: str, city: str) -> Tuple[str, str]:
+    """Street and unit, so that no form prints the unit or city twice."""
+    street, apt = address.strip(), apt.strip()
+    for part in (city.strip(), apt):
+        if part:
+            street = re.split(rf"[\s,]+{re.escape(part)}\b", street, flags=re.IGNORECASE)[0]
+    unit = _UNIT.search(street)
+    if unit:
+        street = street[: unit.start()]
+        apt = apt or unit.group(1).strip()
+    return street, apt
+
+
+def unprinted_amounts(data: BaseModel, text: str) -> List[str]:
+    """Amounts the model returned that are nowhere on the page."""
+    printed = set(local_ocr.amounts(text))
+    missing = [
+        _money(value)
+        for value in data.model_dump().values()
+        if isinstance(value, float) and value and value not in printed
+    ]
+    if not missing:
+        return []
+    return [f"We could not find {' and '.join(missing)} on this paper. Please check the amounts."]
+
+
+def unused_amounts(data: BaseModel, text: str) -> List[float]:
+    """Amounts printed on a line of their own that the model left out."""
+    used = set()
+    for value in data.model_dump().values():
+        digits = re.sub(r"\D", "", value) if isinstance(value, str) else value
+        used.add(float(digits or 0))
+    unused = []
+    # Without cents, at most six digits: longer ones are dates and account numbers.
+    alone = r"\] \$?([1-9][\d,]*\.\d\d|[1-9]\d{2,5}|[1-9]\d{0,2}(?:,\d{3})+)$"
+    for number in re.findall(alone, text, re.MULTILINE):
+        value = float(number.replace(",", ""))
+        if value not in used and value not in unused:
+            unused.append(value)
+    return unused
 
 
 def _money(value: float) -> str:
@@ -304,6 +369,28 @@ def check_1042s(f: Form1042SExtracted, tax_year: int) -> List[str]:
     return notes
 
 
+def _type_by_title(text: str) -> Optional[DocType]:
+    for doc_type, pattern in _KEYWORDS:
+        if re.search(pattern, text, re.IGNORECASE if doc_type != "passport" else 0):
+            return doc_type
+    return None
+
+
+def _read_locally(doc: ParsedDocument) -> None:
+    """Make ``doc.text`` complete: from the PDF itself if it can be, else from its pages."""
+    if not doc.has_pictures and _type_by_title(doc.text):
+        return
+    doc.text = local_ocr.read_pages(doc.pages)
+    if len(doc.pages) == 1 and not _type_by_title(doc.text):
+        # Perhaps a photo taken sideways or upside down.
+        for angle in (90, 270, 180):
+            turned = doc.pages[0].rotate(angle, expand=True)
+            text = local_ocr.read_pages([turned])
+            if _type_by_title(text):
+                doc.pages, doc.text = [turned], text
+                return
+
+
 class DocumentExtractor:
     """Extracts structured fields from tax and immigration documents."""
 
@@ -314,10 +401,12 @@ class DocumentExtractor:
     # -- LLM calls ----------------------------------------------------------
 
     def _call(self, schema, system: str, doc: ParsedDocument, *, detail: str, max_pages: int):
-        content: List[dict] = []
-        if doc.text:
-            content.append({"type": "text", "text": f"Text layer:\n{doc.text[:20000]}"})
-        content.extend(doc.image_parts(max_pages=max_pages, detail=detail))
+        content: Any = doc.text[:40000]
+        if send_images():
+            content = [{"type": "text", "text": f"Text layer:\n{content}"}] if doc.text else []
+            content.extend(doc.image_parts(max_pages=max_pages, detail=detail))
+        else:
+            system = f"{system}\n\n{local_ocr.LAYOUT_HINT}"
         return safe_parse(
             primary_client=self.llm_client,
             primary_model=PRIMARY_MODEL,
@@ -326,10 +415,10 @@ class DocumentExtractor:
         )
 
     def classify(self, doc: ParsedDocument) -> DocType:
-        """By printed title when possible — free and exact — else one vision call."""
-        for doc_type, pattern in _KEYWORDS:
-            if re.search(pattern, doc.text, re.IGNORECASE if doc_type != "passport" else 0):
-                return doc_type
+        """By printed title when possible — free and exact — else one model call."""
+        by_title = _type_by_title(doc.text)
+        if by_title:
+            return by_title
         result = self._call(
             _Classification,
             "Say which document this is. w2 = Form W-2. 1042s = Form 1042-S. 1099 = any Form "
@@ -342,11 +431,28 @@ class DocumentExtractor:
         return result.doc_type
 
     def _extract(self, doc: ParsedDocument, doc_type: str):
+        """Transcribe; when printed amounts are missing from the answer, ask once more."""
+        data = self._transcribe(doc, doc_type)
+        if doc_type not in _AMOUNT_FORMS or send_images():
+            return data
+        missing = unused_amounts(data, doc.text)
+        if missing:
+            listed = ", ".join(f"{m:.2f}" for m in missing)
+            again = self._transcribe(
+                doc, doc_type,
+                f"A first reading left out these printed numbers: {listed}. Put each one in its "
+                "field if the schema has a field for it.",
+            )
+            if len(unused_amounts(again, doc.text)) < len(missing):
+                return again
+        return data
+
+    def _transcribe(self, doc: ParsedDocument, doc_type: str, hint: str = ""):
         schema, instructions = _PROMPTS[doc_type]
         # Travel histories run over several pages; an I-20's data is on page 1.
         pages = {"i94": 6, "school": 1, "passport": 2}.get(doc_type, 2)
         return self._call(
-            schema, f"{_COMMON}\n\n{instructions}", doc, detail="high", max_pages=pages
+            schema, f"{_COMMON}\n\n{instructions} {hint}", doc, detail="high", max_pages=pages
         )
 
     # -- Post-processing ----------------------------------------------------
@@ -357,9 +463,15 @@ class DocumentExtractor:
         if doc_type == "w2":
             data.employee_ssn_or_itin = nine_digits(data.employee_ssn_or_itin)
             data.employer_ein = nine_digits(data.employer_ein)
+            data.employer_state = _state_code(data.employer_state)
+            data.employee_address, data.employee_apt = split_unit(
+                data.employee_address, data.employee_apt, data.employee_city
+            )
             return check_w2(data, tax_year)
         if doc_type == "1042s":
             data.recipient_us_tin = nine_digits(data.recipient_us_tin)
+            data.withholding_agent_state = _state_code(data.withholding_agent_state)
+            data.exemption_code = "".join(re.findall(r"[0-9A-Za-z]", data.exemption_code))
             code = data.recipient_country_code
             data.recipient_country_code = from_irs_code(code) if len(code.strip()) == 2 else to_iso2(code)
             return check_1042s(data, tax_year)
@@ -399,6 +511,7 @@ class DocumentExtractor:
             return ["Please check your passport number and date of birth."]
         if doc_type == "school":
             data.country_of_citizenship = _iso_country(data.country_of_citizenship)
+            data.school_state = _state_code(data.school_state) or _state_code(data.school_address)
         return []
 
     # -- Public API ---------------------------------------------------------
@@ -414,6 +527,8 @@ class DocumentExtractor:
         result = OcrResult(files=[report])
         try:
             doc = self.parser.load(file_bytes, filename)
+            if not send_images():
+                _read_locally(doc)
             report.doc_type = self.classify(doc)
             report.label = DOC_LABELS[report.doc_type]
             if report.doc_type == "other":
@@ -421,7 +536,20 @@ class DocumentExtractor:
                 report.messages = ["This document is not needed for a nonresident return."]
                 return result
             data = self._extract(doc, report.doc_type)
+            if report.doc_type == "i94" and not re.search("history", doc.text, re.I):
+                # A "most recent I-94" page has one entry, not the full list of trips.
+                if data.travel_events and not data.latest_entry_date:
+                    data.latest_entry_date = data.travel_events[0].date
+                data.travel_events = []
             report.messages = self._finish(report.doc_type, data, tax_year)
+            if report.doc_type in _AMOUNT_FORMS and not send_images():
+                report.messages += unprinted_amounts(data, doc.text)
+                unused = unused_amounts(data, doc.text)
+                if unused:
+                    report.messages.append(
+                        f"We did not use {' and '.join(map(_money, unused))} from this paper. "
+                        "Please check that the amounts below are complete."
+                    )
             report.status = "check" if report.messages else "ok"
             if report.doc_type in _RESULT_FIELD:
                 getattr(result, _RESULT_FIELD[report.doc_type]).append(data)

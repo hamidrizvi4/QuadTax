@@ -1,10 +1,8 @@
-"""Turns an uploaded file into what a vision model can read: text layer + images.
+"""Turns an uploaded file into page images and, where a PDF has it, exact text.
 
-Works for native PDFs, scanned PDFs and phone photos. Rendering uses pypdfium2
-(already installed with pdfplumber), so no system packages are needed. The page
-image is always kept, even when a text layer exists: a W-2's text layer loses
-which number sits in which box, and values typed into a fillable PDF are not in
-the text layer at all.
+Works for native PDFs, scanned PDFs and phone photos. Text keeps its position,
+because a W-2 without it loses which number sits in which box. Rendering uses
+pypdfium2, so no system packages are needed.
 """
 
 from __future__ import annotations
@@ -13,9 +11,10 @@ import base64
 import io
 import threading
 from dataclasses import dataclass, field
-from typing import List
+from typing import List, Tuple
 
 import pypdfium2 as pdfium
+import pypdfium2.raw as pdfium_c
 from PIL import Image, ImageOps
 
 MAX_PAGES = 8
@@ -31,7 +30,8 @@ class UnreadableDocumentError(ValueError):
 
 @dataclass
 class ParsedDocument:
-    text: str = ""
+    text: str = ""  # one "[x,y] text" line per printed line, x and y from 0 to 1000
+    has_pictures: bool = True  # part of the document may exist only as an image
     pages: List[Image.Image] = field(default_factory=list)
 
     def image_parts(self, max_pages: int = 3, detail: str = "high") -> List[dict]:
@@ -55,6 +55,48 @@ def _data_url(image: Image.Image) -> str:
     buf = io.BytesIO()
     image.save(buf, format="JPEG", quality=88)
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def positioned(x: float, y: float, text: str) -> str:
+    """One line of page text; ``x`` and ``y`` are fractions of the page from the top left."""
+    return f"[{round(1000 * x)},{round(1000 * y)}] {text}"
+
+
+def _page_lines(page: pdfium.PdfPage) -> List[str]:
+    """The text layer, cut wherever there is a gap wider than a word space."""
+    width, height = page.get_size()
+    layer = page.get_textpage()
+    lines: List[Tuple[float, float, str]] = []
+    text, start, last = "", None, None
+    for i in range(layer.count_chars()):
+        char = layer.get_text_range(i, 1)
+        if not char.strip():
+            text += " " if text and not text.endswith(" ") else ""
+            continue
+        left, bottom, right, top = layer.get_charbox(i, loose=True)
+        if last is not None:
+            size = max(top - bottom, 1.0)
+            same_line = abs(bottom - last[1]) < size / 2
+            if not same_line or not -size / 2 < left - last[0] < size:
+                lines.append((*start, text.strip()))
+                text, start = "", None
+        if start is None:
+            text, start = "", ((height - top) / height, left / width)
+        text += char
+        last = (right, bottom)
+    if start is not None:
+        lines.append((*start, text.strip()))
+    return [positioned(x, y, t) for y, x, t in sorted(lines)]
+
+
+def _has_picture(page: pdfium.PdfPage) -> bool:
+    """Whether an image larger than a logo is on the page."""
+    width, height = page.get_size()
+    for item in page.get_objects(filter=[pdfium_c.FPDF_PAGEOBJ_IMAGE]):
+        left, bottom, right, top = item.get_bounds()
+        if (right - left) * (top - bottom) > 0.05 * width * height:
+            return True
+    return False
 
 
 def _normalise(image: Image.Image) -> Image.Image:
@@ -86,18 +128,23 @@ class DocumentParser:
             hint = " Remove the password and upload it again." if "assword" in str(exc) else ""
             raise UnreadableDocumentError(f"{filename or 'This PDF'} cannot be opened.{hint}") from exc
         try:
-            pdf.init_forms()  # draw values typed into fillable fields
-            doc = ParsedDocument()
+            pdf.init_forms()
+            doc = ParsedDocument(has_pictures=False)
             texts = []
             for i in range(min(len(pdf), MAX_PAGES)):
+                if pdf.formenv:
+                    pdf[i].flatten()  # turn values typed into fillable fields into page text
                 page = pdf[i]
-                texts.append(page.get_textpage().get_text_range())
+                lines = _page_lines(page)
+                doc.has_pictures = doc.has_pictures or _has_picture(page)
+                if lines:
+                    texts.append("\n".join([f"--- page {i + 1} ---", *lines]))
                 doc.pages.append(_normalise(page.render(scale=_RENDER_SCALE).to_pil()))
-            doc.text = "\n".join(texts).strip()
+            doc.text = "\n".join(texts)
             return doc
         finally:
             pdf.close()
 
     def parse_file(self, file_bytes: bytes, filename: str) -> str:
-        """Text layer only (empty for scans and photos)."""
+        """Positioned text layer only (empty for scans and photos)."""
         return self.load(file_bytes, filename).text

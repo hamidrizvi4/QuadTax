@@ -26,6 +26,8 @@ process supervisor or shell sources it before `uvicorn`/`gunicorn` starts).
 | `OPENAI_API_KEY` | Required for OCR/LLM-classification features only | Reads uploaded documents (`src/intake/document_extractor.py`). Computing the return never uses it. Read directly by the `openai` SDK inside `src/llm_config.py::get_openai_client()`. | Not fail-closed at the API-auth layer — the server starts, and `/draft` and `/submit` work. `GET /api/v1/healthz` reports `llm_api_key_configured: false` so you can see the gap without triggering a live LLM call. If unset, `/ocr` fails. |
 | `OPENAI_BASE_URL` | Optional | Routes OpenAI-SDK calls (OCR + classification) through an alternate OpenAI-API-compatible provider (e.g. OpenRouter) instead of `api.openai.com`. Read in `src/llm_config.py`. | Unset = default OpenAI endpoint. With OpenRouter, every request demands hosts with zero data retention. |
 | `OPENAI_PRIMARY_MODEL` / `OPENAI_SECONDARY_MODEL` | Optional | Override the `gpt-4o-2024-08-06` / `gpt-4o-mini` model pair used for structured-output calls (`src/llm_config.py`). Note: when pointing at OpenRouter, ids must be vendor-prefixed (e.g. `openai/gpt-4o`). | Defaults hardcoded in `llm_config.py`. |
+| `OPENAI_FALLBACK_MODELS` | Optional, OpenRouter only | Comma-separated models to try, in order, when the primary one is busy or down. Set it before real filers arrive if the primary is a free model: OpenRouter limits those to 20 requests a minute and a daily number, and one filing makes 5 to 7. | Unset = the upload fails with "We could not read this file". |
+| `QUADTAX_SEND_IMAGES` | Optional (default `false`) | By default pages are read on this server (`src/intake/local_ocr.py`, instant for digital PDFs, 1 to 3 seconds for a scan or photo) and only text goes to the model. `true` sends page images to a vision model instead and skips the check that every amount is printed on the paper. | N/A |
 | `QUADTAX_DUAL_EXTRACT` | Optional | Set to `true` to enable a second-model cross-check of numeric OCR fields; a mismatch routes the filing into the human-review gate instead of silently trusting one extraction. See `src/agents/_llm_safety.py`. | Unset = single-extraction path only. |
 | `QUADTAX_CORS_ORIGINS` | Optional (default: `http://localhost:3000,http://127.0.0.1:3000`) | Comma-separated list of allowed CORS origins, read in `src/api/main.py`. **Must be pinned to your real frontend origin(s) in production** — the localhost defaults are dev-only and won't match a deployed frontend. | N/A — CORS just rejects browser requests from unlisted origins; it doesn't fail closed at startup. |
 | `QUADTAX_AUDIT_DIR` | Optional | Directory root for persisted JSONL audit trails. See §4 below. | Unset = audit entries stay in-memory on `state.audit_trail` only, nothing written to disk. |
@@ -82,7 +84,7 @@ body tells you which.
   (`/api/ocr`, `/api/draft`, `/api/submit`, `/api/filings/…`) that hold `QUADTAX_API_KEY`
   server-side (as a non-`NEXT_PUBLIC_` env var). Confirm this convention
   is preserved in any new client route before shipping it.
-- **`OPENAI_API_KEY`** is a paid credential: set a spend limit at the provider.
+- **`OPENAI_API_KEY`** can spend money, also with a free primary model: set a limit at the provider.
   `/ocr` is limited to 60 requests a minute per visitor (`src/api/rate_limit.py`).
 - **The audit trail can contain sensitive filing data.** `QUADTAX_AUDIT_DIR`
   (§4) writes JSONL to disk with SSN/ITIN/bank-detail fields redacted but
